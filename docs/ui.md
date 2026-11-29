@@ -99,16 +99,15 @@ ui/
 ```json
 {
   "dependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "pinia": "^4.0.3",
-    "tailwindcss": "^4.3.3",
-    "vue": "^3.5.44"
+    "@tailwindcss/vite": "^4.3.5",
+    "pinia": "^4.1.0",
+    "tailwindcss": "^4.3.5",
+    "vue": "^3.5.46"
   },
   "overrides": {
     "brace-expansion": "^5.0.12",
     "minimatch": "^11.0.3",
     "glob": "^14.0.3",
-    "picomatch": "^4.0.7",
     "@eslint/eslintrc": {
       "minimatch": "^11.0.3"
     },
@@ -120,29 +119,29 @@ ui/
     "@eslint/js": "^10.0.1",
     "@rushstack/eslint-patch": "^1.16.1",
     "@vicons/carbon": "^0.13.0",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.0.11",
     "@vitejs/plugin-vue-jsx": "^5.1.6",
     "@vue/eslint-config-prettier": "^10.2.0",
-    "@vue/test-utils": "^2.5.1",
+    "@vue/test-utils": "^2.6.0",
     "@xterm/addon-attach": "^0.12.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/xterm": "^6.0.0",
-    "apexcharts": "^7.8.0",
-    "axios": "^1.20.0",
-    "eslint": "^10.12.0",
-    "eslint-plugin-vue": "^10.11.1",
-    "jsdom": "^30.1.3",
+    "apexcharts": "^8.9.1",
+    "axios": "^1.21.1",
+    "eslint": "^10.13.0",
+    "eslint-plugin-vue": "^10.12.1",
+    "jsdom": "^31.0.1",
     "naive-ui": "^2.45.3",
     "prettier": "^3.9.9",
     "unplugin-auto-import": "^21.1.0",
     "unplugin-vue-components": "^32.1.0",
     "v-clipboard": "3.0.0-next.1",
-    "vite": "^8.3.4",
-    "vitest": "^5.0.3",
-    "vue-eslint-parser": "^10.4.1",
-    "vue-i18n": "^11.4.14",
-    "vue3-apexcharts": "^1.11.1",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0",
+    "vue-eslint-parser": "^10.4.2",
+    "vue-i18n": "^11.4.16",
+    "vue3-apexcharts": "^1.11.3",
     "vue3-markdown-it": "^1.0.10"
   }
 }
@@ -156,18 +155,18 @@ ui/
 
 | 库 | 用途 | 版本 |
 |------|------|------|
-| Vue 3 | 核心框架 | 3.5.44+ |
-| Pinia | 状态管理 | 4.0.3+ |
-| Vite | 构建工具 | 8.3.4+ |
-| Tailwind CSS | 样式框架 | 4.3.3+ |
-| @tailwindcss/vite | Tailwind Vite 插件 | 4.3.3+ |
+| Vue 3 | 核心框架 | 3.5.46+ |
+| Pinia | 状态管理 | 4.1.0+ |
+| Vite | 构建工具 | 8.3.8+ |
+| Tailwind CSS | 样式框架 | 4.3.5+ |
+| @tailwindcss/vite | Tailwind Vite 插件 | 4.3.5+ |
 | Naive UI | UI 组件库 | 2.45.3+ |
-| Vue I18n | 国际化 | 11.4.14+ |
+| Vue I18n | 国际化 | 11.4.16+ |
 | Xterm.js | 终端模拟 | 6.0.0+ |
-| ApexCharts | 图表库 | 7.8.0+ |
-| Axios | HTTP 客户端 | 1.20.0+ |
-| Vitest | 单元测试 | 5.0.3+ |
-| @vue/test-utils | Vue 组件测试 | 2.5.1+ |
+| ApexCharts | 图表库 | 8.9.1+ |
+| Axios | HTTP 客户端 | 1.21.1+ |
+| Vitest | 单元测试 | 5.1.0+ |
+| @vue/test-utils | Vue 组件测试 | 2.6.0+ |
 
 ## 3. 构建配置
 
@@ -297,7 +296,7 @@ npm run dev
 
 **输出**:
 ```
-VITE v8.3.4  ready in 1234 ms
+VITE v8.3.8  ready in 1234 ms
 
 ➜  Local:   http://localhost:5173/
 ➜  Network: use --host to expose

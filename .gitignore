@@ -47,3 +47,6 @@ tmp
 
 # mkdocs build output
 site/
+
+# 本地审计产物 (不提交)
+.local-audit/

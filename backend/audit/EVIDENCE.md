@@ -285,7 +285,7 @@ backend/audit/gocache,gomodcache,gotmpdir          (workspace-local Go caches)
 ## Reproduction
 
 ```sh
-# From repo root, in PowerShell with Go 1.26+, gcc, node 22+, scoop:
+# From repo root, in PowerShell with Go 1.27+, gcc, node lts+, scoop:
 cd E:\codeBase\als\backend
 $env:GOCACHE="E:\codeBase\als\backend\audit\gocache"
 $env:GOMODCACHE="C:\Users\RayDell\go\pkg\mod"
