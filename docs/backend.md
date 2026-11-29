@@ -803,7 +803,7 @@ require (
     github.com/creack/pty v1.1.24           // PTY 支持
     github.com/gin-gonic/gin v1.12.0        // Web 框架
     github.com/google/uuid v1.6.0           // UUID 生成
-    github.com/gorilla/websocket v1.5.3     // WebSocket
+    github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // WebSocket
     github.com/miekg/dns v1.1.73            // DNS 解析
     github.com/reeflective/console v0.5.0   // 交互式 CLI
     github.com/samlm0/go-ping v0.1.0        // Ping 库
