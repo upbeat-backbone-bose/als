@@ -1,8 +1,18 @@
 name: 'docker image build'
 
 on:
-  release:
-    types: [published]
+  # Trigger on the tag push itself, not on `release: published`.
+  #
+  # The release assets are produced by .github/workflows/release.yml, which
+  # creates the GitHub release with GITHUB_TOKEN via softprops/action-gh-release.
+  # GitHub does not start new workflow runs for events raised by GITHUB_TOKEN,
+  # so a `release: published` trigger never fired for automated releases
+  # (v2.9.2 lost its image build this way). The tag push is the event that
+  # actually reaches every workflow, and this job builds the image from the
+  # tag's own source tree, so it does not depend on the release existing.
+  push:
+    tags:
+      - '*'
   workflow_dispatch:
     inputs:
       docker_tags:
@@ -80,15 +90,18 @@ jobs:
         with:
           images: ryachueng/looking-glass-server
           tags: |
-            type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' }}
+            # type=semver is designed for push tag events: it reads the Git
+            # tag and renders {{version}} as major.minor.patch, so the tag
+            # v2.9.2 yields the image tag 2.9.2 (matching prior releases).
+            type=semver,pattern={{version}},enable=${{ github.event_name == 'push' || github.event_name == 'release' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' || github.event_name == 'release' }}
             type=raw,value=test,enable=${{ github.event.inputs.docker_tags == 'test' }}
       - name: Build and push
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64/v8
-          push: ${{ github.event_name == 'release' || github.event.inputs.push_image == 'true' }}
+          push: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event.inputs.push_image == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
