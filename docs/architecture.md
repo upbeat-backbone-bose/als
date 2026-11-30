@@ -211,7 +211,7 @@ backend/
 **LibreSpeed**:
 - 位置：`backend/als/controller/speedtest/librespeed.go`
 - 实现：基于 LibreSpeed 项目
-- 功能：下载/上传测试
+- 功能：下载/上传/延迟(ping)/抖动测试
 - 前端子模块：`ui/speedtest`（Git 子模块），当前锁定 **v6.3.1**
 
 **Speedtest.net**:
@@ -243,6 +243,7 @@ backend/
 | `/session/:session/speedtest/file/:filename` | GET | 文件测速 | Session URL 参数 |
 | `/session/:session/speedtest/download` | GET | LibreSpeed 下载 | Session URL 参数 |
 | `/session/:session/speedtest/upload` | POST | LibreSpeed 上传 | Session URL 参数 |
+| `/session/:session/speedtest/empty` | GET | LibreSpeed 延迟/抖动探测 | Session URL 参数 |
 | `/debug/pprof/*` | GET/POST | Go pprof 调试端点（13 个） | **无** |
 
 > `/debug/pprof/*` 由 `backend/http/init.go:61` 的 `registerPprof()` **无条件注册**（未按环境关闭），

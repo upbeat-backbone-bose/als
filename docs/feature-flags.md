@@ -240,6 +240,7 @@ func SetupHttpRoute(e *gin.Engine) {
         if config.Config.FeatureLibrespeed {
             speedtestRoute.GET("/download", speedtest.HandleDownload)
             speedtestRoute.POST("/upload", speedtest.HandleUpload)
+            speedtestRoute.GET("/empty", speedtest.HandleEmpty)
         }
     }
 }

@@ -329,6 +329,18 @@ LibreSpeed 上传测试端点。
 - 接收数据但不存储
 - 通过上传时间计算速度
 
+#### `GET /session/:session/speedtest/empty`
+
+LibreSpeed 延迟/抖动探测端点。
+
+**认证**: URL 参数 `:session`
+
+**响应**: 空响应 (200，无 body)
+
+**说明**:
+- LibreSpeed `empty.php` 的等价实现，浏览器 worker 用它做往返请求来测量延迟与抖动
+- 响应头带 `Cache-Control: no-store, no-cache`，避免中间缓存干扰测量
+
 ---
 
 ### 2.4 静态资源
