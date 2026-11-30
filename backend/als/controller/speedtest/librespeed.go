@@ -34,6 +34,16 @@ func HandleDownload(c *gin.Context) {
 	}
 }
 
+// HandleEmpty is the librespeed "empty.php" equivalent: a tiny uncacheable
+// 200 response that the browser worker round-trips against to measure the
+// latency and jitter between the client and this server.
+func HandleEmpty(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0, s-maxage=0, post-check=0, pre-check=0")
+	c.Header("Pragma", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Status(http.StatusOK)
+}
+
 func HandleUpload(c *gin.Context) {
 	c.Header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0, s-maxage=0, post-check=0, pre-check=0")
 	c.Header("Pragma", "no-cache")

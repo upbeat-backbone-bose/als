@@ -12,6 +12,8 @@
   "librespeed_stop": "Detener prueba",
   "librespeed_upload": "Subida",
   "librespeed_download": "Descarga",
+  "librespeed_ping": "Latencia",
+  "librespeed_jitter": "Fluctuación",
   "network_tools": "Herramientas de red",
   "server_bandwidth_graph": "Gráfico de ancho de banda del servidor",
   "server_bandwidth_graph_receive": "Recibido",

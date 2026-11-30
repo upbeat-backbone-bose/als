@@ -12,6 +12,8 @@
   "librespeed_stop": "Arrêter le test",
   "librespeed_upload": "Envoi",
   "librespeed_download": "Téléchargement",
+  "librespeed_ping": "Latence",
+  "librespeed_jitter": "Gigue",
   "network_tools": "Outils réseau",
   "server_bandwidth_graph": "Graphique de bande passante du serveur",
   "server_bandwidth_graph_receive": "Reçu",

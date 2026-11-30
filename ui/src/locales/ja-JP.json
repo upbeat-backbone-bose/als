@@ -12,6 +12,8 @@
   "librespeed_stop": "停止",
   "librespeed_upload": "アップロード",
   "librespeed_download": "ダウンロード",
+  "librespeed_ping": "遅延",
+  "librespeed_jitter": "ジッター",
   "network_tools": "ネットワークツール",
   "server_bandwidth_graph": "サーバー帯域グラフ",
   "server_bandwidth_graph_receive": "受信",
