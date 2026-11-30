@@ -176,6 +176,53 @@ func TestHandleUploadHeaders(t *testing.T) {
 	}
 }
 
+// TestHandleEmpty verifies that the ping/jitter probe endpoint answers
+// with an empty 200 body. The librespeed worker measures latency by
+// round-tripping GET requests against it, so any payload or non-200
+// status would skew the measurement.
+func TestHandleEmpty(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.GET("/empty", HandleEmpty)
+
+	req := httptest.NewRequest(http.MethodGet, "/empty?r=0.123", http.NoBody)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("status = %d; want %d", w.Code, http.StatusOK)
+	}
+	if w.Body.Len() != 0 {
+		t.Errorf("body length = %d; want 0", w.Body.Len())
+	}
+}
+
+func TestHandleEmptyHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.GET("/empty", HandleEmpty)
+
+	req := httptest.NewRequest(http.MethodGet, "/empty", http.NoBody)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	cacheControl := w.Header().Get("Cache-Control")
+	if !strings.Contains(cacheControl, "no-cache") {
+		t.Errorf("Cache-Control = %q; want no-cache", cacheControl)
+	}
+
+	if pragma := w.Header().Get("Pragma"); pragma != "no-cache" {
+		t.Errorf("Pragma = %q; want no-cache", pragma)
+	}
+
+	connection := w.Header().Get("Connection")
+	if connection != "keep-alive" {
+		t.Errorf("Connection = %q; want keep-alive", connection)
+	}
+}
+
 func TestHandleDownloadResponseContentType(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

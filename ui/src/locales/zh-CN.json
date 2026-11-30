@@ -12,6 +12,8 @@
   "librespeed_stop": "停止测试",
   "librespeed_upload": "上行",
   "librespeed_download": "下行",
+  "librespeed_ping": "延迟",
+  "librespeed_jitter": "抖动",
   "network_tools": "网络工具",
   "server_bandwidth_graph": "服务器流量图",
   "server_bandwidth_graph_receive": "已接收",

@@ -12,6 +12,8 @@
   "librespeed_stop": "Stop test",
   "librespeed_upload": "Upload",
   "librespeed_download": "Download",
+  "librespeed_ping": "Latency",
+  "librespeed_jitter": "Jitter",
   "network_tools": "Network tools",
   "server_bandwidth_graph": "Server bandwidth graph",
   "server_bandwidth_graph_receive": "Received",

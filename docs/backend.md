@@ -207,6 +207,7 @@ func SetupHttpRoute(e *gin.Engine) {
         if config.Config.FeatureLibrespeed {
             speedtestRoute.GET("/download", speedtest.HandleDownload)
             speedtestRoute.POST("/upload", speedtest.HandleUpload)
+            speedtestRoute.GET("/empty", speedtest.HandleEmpty)
         }
     }
 
@@ -486,8 +487,13 @@ func Handle(c *gin.Context) {
    }
    
    func HandleUpload(c *gin.Context) {
-       // 接收数据但不保存
+       // 接收数据但不存储
        io.Copy(io.Discard, c.Request.Body)
+       c.Status(http.StatusOK)
+   }
+   
+   func HandleEmpty(c *gin.Context) {
+       // 空响应体（LibreSpeed empty.php 的等价实现），供 worker 往返请求测量延迟/抖动
        c.Status(http.StatusOK)
    }
    ```

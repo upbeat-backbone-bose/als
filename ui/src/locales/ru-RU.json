@@ -12,6 +12,8 @@
   "librespeed_stop": "Остановить тест",
   "librespeed_upload": "Отдача",
   "librespeed_download": "Загрузка",
+  "librespeed_ping": "Задержка",
+  "librespeed_jitter": "Джиттер",
   "network_tools": "Сетевые инструменты",
   "server_bandwidth_graph": "График пропускной способности сервера",
   "server_bandwidth_graph_receive": "Получено",

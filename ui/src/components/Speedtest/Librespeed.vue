@@ -11,6 +11,12 @@ let workerTimer = null
 const working = ref(false)
 const uploadText = ref('...')
 const downloadText = ref('...')
+const pingText = ref('...')
+const jitterText = ref('...')
+// The worker reports ping and jitter as plain strings and falls back to
+// 'Fail' when every probe errored out, so only numeric values get the
+// millisecond suffix.
+const formatMs = (value) => (/^\d+(\.\d+)?$/.test(value) ? value + ' ms' : value)
 const chartDownloadRef = ref()
 const chartUploadRef = ref()
 const baseChartOptions = {
@@ -103,6 +109,8 @@ const startOrStopSpeedtest = (force = false) => {
     if (force) {
       uploadText.value = '...'
       downloadText.value = '...'
+      pingText.value = '...'
+      jitterText.value = '...'
     }
     working.value = false
     return
@@ -133,6 +141,13 @@ const startOrStopSpeedtest = (force = false) => {
     if (status == 1 && data.dlStatus == 0) {
       downloadText.value = '...'
       uploadText.value = '...'
+    }
+
+    // ping/jitter stage (test_order 'P'): the worker reports both values
+    // as strings and falls back to 'Fail' when every probe errored out
+    if (data.pingStatus) {
+      pingText.value = data.pingStatus
+      jitterText.value = data.jitterStatus || '...'
     }
 
     if (data.ulStatus) {
@@ -178,10 +193,12 @@ const startOrStopSpeedtest = (force = false) => {
   workerInstance.postMessage(
     'start ' +
       JSON.stringify({
-        test_order: 'D_U',
+        // 'P' runs the ping/jitter stage first; url_ping points at the
+        // /empty endpoint, the equivalent of librespeed's empty.php
+        test_order: 'P_D_U',
         url_dl: './session/' + appStore.sessionId + '/speedtest/download',
         url_ul: './session/' + appStore.sessionId + '/speedtest/upload',
-        url_ping: './session/' + appStore.sessionId + '/speedtest/upload'
+        url_ping: './session/' + appStore.sessionId + '/speedtest/empty'
       })
   )
   workerTimer = setInterval(() => {
@@ -212,7 +229,21 @@ watch(locale, () => {
 </script>
 
 <template>
-  <div v-show="working || downloadText !== '...'">
+  <div v-show="working || downloadText !== '...' || pingText !== '...'">
+    <n-grid x-gap="12" cols="1 s:2" responsive="screen" style="margin-bottom: 12px">
+      <n-gi span="1">
+        <div>
+          <h4>{{ $t('librespeed_ping') }}</h4>
+          <h1>{{ formatMs(pingText) }}</h1>
+        </div>
+      </n-gi>
+      <n-gi span="1">
+        <div>
+          <h4>{{ $t('librespeed_jitter') }}</h4>
+          <h1>{{ formatMs(jitterText) }}</h1>
+        </div>
+      </n-gi>
+    </n-grid>
     <n-grid x-gap="12" cols="1 s:1 m:1 l:2" responsive="screen">
       <n-gi span="1">
         <div>

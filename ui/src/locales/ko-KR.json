@@ -12,6 +12,8 @@
   "librespeed_stop": "중지",
   "librespeed_upload": "업로드",
   "librespeed_download": "다운로드",
+  "librespeed_ping": "지연 시간",
+  "librespeed_jitter": "지터",
   "network_tools": "네트워크 도구",
   "server_bandwidth_graph": "서버 대역폭 그래프",
   "server_bandwidth_graph_receive": "수신",
