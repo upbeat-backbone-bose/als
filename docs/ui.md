@@ -106,10 +106,10 @@ ui/
   },
   "overrides": {
     "brace-expansion": "^5.0.12",
-    "minimatch": "^11.0.3",
-    "glob": "^14.0.3",
+    "minimatch": "^11.0.10",
+    "glob": "^14.0.7",
     "@eslint/eslintrc": {
-      "minimatch": "^11.0.3"
+      "minimatch": "^11.0.10"
     },
     "markdown-it": "^14.3.3",
     "js-yaml": "^4.3.2"
@@ -148,6 +148,19 @@ ui/
 ```
 
 > `overrides` 用于锁定存在安全公告的传递依赖版本（`markdown-it` / `brace-expansion` / `minimatch` / `glob` / `js-yaml`），改动时请一并复核。
+>
+> **Dependabot 无法自动修复这些包**：被 `overrides` 锁定的传递依赖不在 Dependabot 的可升级范围内。它的漏洞审计器会以 `downgrades_dependencies` 否决候选解（`A patched version exists for glob, but the available update path would downgrade @vue/test-utils from 2.6.0 to 2.4.11 ...`），于是既不开 PR，也不关闭告警，只会每天重试一次。因此这些包需要**手工提升 `overrides` 下限并重新生成锁文件**：
+>
+> ```bash
+> cd ui
+> # 1. 编辑 package.json 的 overrides 下限
+> # 2. 刷新锁文件（只改动目标包，其余依赖保持不变）
+> npm update minimatch glob --package-lock-only --registry=https://registry.npmjs.org/
+> # 3. 校验
+> npm ci && npm audit --registry=https://registry.npmjs.org/ && npm run lint && npm test && npm run build
+> ```
+>
+> 兜底手段是 `.github/workflows/dependency-audit.yml`：每周定时跑 `npm audit` + `govulncheck`，失败时自动开 issue（因为不能依赖 Dependabot 及时发现新公告）。
 >
 > **picomatch 公告已撤回**：GitHub 于 2026-11-18 撤回 GHSA-fc5q-39xc-vjpf（CVE-2026-112366），说明该问题不属于安全问题；上游维护者建议不要允许不可信用户定义正则表达式。当前不为该公告保留 `picomatch` 版本 pin。
 

@@ -1,0 +1,166 @@
+# Scheduled dependency audit.
+#
+# Why this workflow exists:
+#
+# Dependabot cannot raise a transitive dependency whose version is pinned by a
+# root `overrides` entry. Its vulnerability auditor rejects the candidate
+# resolution with "downgrades_dependencies" and no PR is ever opened, so the
+# alert simply stays open and the bot retries every day:
+#
+#   "A patched version exists for glob, but the available update path would
+#    downgrade @vue/test-utils from 2.6.0 to 2.4.11 ... Add an override/
+#    resolution to pin glob to a non-vulnerable version compatible with your
+#    dependencies"
+#
+# The `ui` tree pins minimatch / glob / js-yaml / markdown-it / brace-expansion
+# exactly that way, so a scheduled audit is the only reliable signal that a new
+# advisory landed. See PR #290 and PR #317 for the two rounds of manual bumps
+# this workflow was added after.
+#
+# The Go side is checked with govulncheck, which reports module-level findings
+# (e.g. GO-2026-5932 for golang.org/x/crypto) that `go list -m -u` does not.
+
+name: Dependency Audit
+
+on:
+  schedule:
+    # Mondays, 03:17 UTC. Off the hour on purpose: the whole GitHub Actions
+    # cron herd fires at :00 and the run would queue behind it.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm-audit:
+    name: npm audit (ui)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+          cache-dependency-path: 'ui/package-lock.json'
+      - name: Install dependencies
+        run: npm ci
+        working-directory: ./ui
+      # --audit-level=moderate maps to GitHub's "medium" alert severity.
+      # Low-severity advisories are not worth opening an issue for.
+      - name: Audit
+        shell: bash
+        working-directory: ./ui
+        run: |
+          set -euo pipefail
+          npm audit --audit-level=moderate | tee npm-audit.txt
+      - name: Publish report
+        if: always()
+        working-directory: ./ui
+        run: cat npm-audit.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: npm-audit-report
+          path: ui/npm-audit.txt
+          retention-days: 7
+
+  govulncheck:
+    name: govulncheck (backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: 'backend/go.mod'
+          cache-dependency-path: 'backend/go.sum'
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - name: Scan
+        shell: bash
+        working-directory: ./backend
+        run: |
+          set -euo pipefail
+          govulncheck ./... | tee govulncheck.txt
+      - name: Publish report
+        if: always()
+        working-directory: ./backend
+        run: cat govulncheck.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: govulncheck-report
+          path: backend/govulncheck.txt
+          retention-days: 7
+
+  report:
+    name: Open tracking issue
+    needs: [npm-audit, govulncheck]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: npm-audit-report
+          path: reports/npm-audit-report
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: govulncheck-report
+          path: reports/govulncheck-report
+      - name: Collect reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### npm audit (ui)"
+            echo
+            echo '```'
+            cat reports/npm-audit-report/npm-audit.txt 2>/dev/null || echo "(no output captured)"
+            echo '```'
+            echo
+            echo "### govulncheck (backend)"
+            echo
+            echo '```'
+            cat reports/govulncheck-report/govulncheck.txt 2>/dev/null || echo "(no output captured)"
+            echo '```'
+          } > report.md
+      - name: Open or update issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NPM_RESULT: ${{ needs.npm-audit.result }}
+          GO_RESULT: ${{ needs.govulncheck.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "The scheduled dependency audit failed."
+            echo
+            echo "- npm audit (ui): \`$NPM_RESULT\`"
+            echo "- govulncheck (backend): \`$GO_RESULT\`"
+            echo "- workflow run: $RUN_URL"
+            echo
+            cat report.md
+            echo
+            echo "---"
+            echo "Fix: bump the affected versions in \`ui/package.json\` (\`overrides\`) and/or \`backend/go.mod\`, regenerate \`ui/package-lock.json\`, then re-run this workflow."
+          } > issue-body.md
+
+          gh label create dependency-audit --color 'B60205' \
+            --description 'Scheduled dependency audit failure' 2>/dev/null || true
+          existing=$(gh issue list --label dependency-audit --state open --limit 1 \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file issue-body.md
+            echo "commented on issue #$existing"
+          else
+            gh issue create --title 'Dependency audit failed' \
+              --label dependency-audit --body-file issue-body.md
+          fi

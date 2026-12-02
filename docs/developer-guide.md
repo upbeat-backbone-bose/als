@@ -396,6 +396,15 @@ go install github.com/securego/gosec/v2/cmd/gosec@latest
 gosec ./...
 ```
 
+**依赖漏洞扫描**:
+```bash
+# 安装 govulncheck
+go install golang.org/x/vuln/cmd/govulncheck@latest
+
+# 扫描可达漏洞（CI 的定时审计工作流也跑这一项）
+govulncheck ./...
+```
+
 **代码规范**:
 - 遵循 Go 官方代码规范
 - 函数名、变量名使用驼峰
@@ -415,6 +424,14 @@ npm run lint
 ```bash
 npm run format
 ```
+
+**依赖漏洞扫描**:
+```bash
+# 注意：默认 registry 可能是镜像源，需要显式指定官方源才有 advisory 接口
+npm audit --registry=https://registry.npmjs.org/
+```
+
+被 `overrides` 锁定的传递依赖（`minimatch` / `glob` / `js-yaml` / `markdown-it` / `brace-expansion`）**无法由 Dependabot 自动修复**，需要手工提升下限并重新生成锁文件，详见 [ui.md](ui.md) 第 2.2 节。仓库另有一个每周定时的 `.github/workflows/dependency-audit.yml`（`npm audit` + `govulncheck`）作为兜底，失败时自动开 issue。
 
 **规范**:
 - 使用 Composition API
