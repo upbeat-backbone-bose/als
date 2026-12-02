@@ -24,9 +24,13 @@ name: Dependency Audit
 
 on:
   schedule:
-    # Mondays, 03:17 UTC. Off the hour on purpose: the whole GitHub Actions
-    # cron herd fires at :00 and the run would queue behind it.
-    - cron: '17 3 * * 1'
+    # Mondays, 03:23 UTC. Two reasons for the offset:
+    #   - Off the hour on purpose: the whole GitHub Actions cron herd fires at
+    #     :00 and the run would queue behind it.
+    #   - Deliberately not the same minute as cleanup-workflow-runs.yml
+    #     (17 3 * * 1). Two jobs scheduled for the same minute compete for the
+    #     same runner pool window and both get delayed.
+    - cron: '23 3 * * 1'
   workflow_dispatch:
 
 permissions:
