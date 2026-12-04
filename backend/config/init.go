@@ -16,12 +16,17 @@ var IsInternalCall bool
 // MaxSupportedSpeedtestFileSize is the largest per-response byte cap the
 // speedtest endpoints support: one gibibyte.
 //
-// The ceiling exists because a larger response buys nothing measurable --
-// a bandwidth test needs far less than a gibibyte to saturate a link --
-// while it multiplies the egress an anonymous visitor can pull out of the
-// host. It also keeps the two speedtest endpoints in step: the LibreSpeed
-// garbage chunks are capped by the protocol at 1024 MiB anyway, so a cap
-// above 1 GiB could never be honoured by both of them.
+// The ceiling is also the default, so it does not make the shipped
+// deployment any smaller than before -- what it does is retire the 100GB
+// tier this project used to ship, because a single response larger than a
+// gibibyte buys nothing measurable while it multiplies the egress one
+// anonymous request can pull out of the host. It also keeps the two
+// speedtest endpoints in step: the LibreSpeed garbage chunks are capped by
+// the protocol at 1024 MiB anyway, so a cap above 1 GiB could never be
+// honoured by both of them.
+//
+// SPEEDTEST_MAX_FILE_SIZE may therefore only lower the cap; a larger value
+// is refused.
 const MaxSupportedSpeedtestFileSize int64 = 1024 * 1024 * 1024
 
 // DefaultSpeedtestMaxFileSize is the per-response byte cap applied to the

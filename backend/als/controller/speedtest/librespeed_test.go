@@ -409,11 +409,23 @@ func TestHandleUploadConsumesBody(t *testing.T) {
 }
 
 // TestHandleDownloadCkSizeCappedAt1024 checks that an oversized ckSize is
-// served instead of rejected. The resulting chunk count is asserted by
-// TestDownloadChunkCount -- materialising a full 1 GiB response here
-// would buy nothing, so this test only checks that the stream starts.
+// served instead of rejected, and that the served body is bounded.
+//
+// The expected length is derived from the byte cap, not from the 1 GiB
+// protocol maximum: the cap is lowered to 10 MiB so the assertion stays
+// cheap while still exercising both clamps in one request -- an oversized
+// ckSize is first clamped to the protocol maximum (1024 chunks) and the
+// resulting body is then clamped to the cap. Without the length
+// assertion this test would pass with the whole clamp reverted, because
+// the old code clamped ckSize as well and answered 200 with a body.
 func TestHandleDownloadCkSizeCappedAt1024(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+
+	const byteCap = 10 * 1024 * 1024
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{SpeedtestMaxFileSize: byteCap}
+	t.Cleanup(func() { config.Config = prev })
 
 	tests := []struct {
 		name   string
@@ -442,10 +454,12 @@ func TestHandleDownloadCkSizeCappedAt1024(t *testing.T) {
 				t.Errorf("status = %d; want 200", resp.StatusCode)
 			}
 
-			buf := make([]byte, 1024)
-			n, _ := resp.Body.Read(buf)
-			if n == 0 {
-				t.Error("response body is empty")
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			if len(body) != byteCap {
+				t.Errorf("body length = %d; want %d (the byte cap)", len(body), byteCap)
 			}
 		})
 	}

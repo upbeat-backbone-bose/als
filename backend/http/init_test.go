@@ -398,10 +398,12 @@ func TestPprofDeltaProfileRoutesAreClamped(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	// Lower the bound so the test neither waits 60 seconds nor leaves a
-	// sampling goroutine behind after it returns.
-	prev := maxProfileSeconds
-	maxProfileSeconds = 1
-	t.Cleanup(func() { maxProfileSeconds = prev })
+	// sampling goroutine behind after it returns. The bound is atomic, so
+	// the restore below cannot race with the middleware's read while the
+	// request is still in flight.
+	prev := maxProfileSeconds.Load()
+	maxProfileSeconds.Store(1)
+	t.Cleanup(func() { maxProfileSeconds.Store(prev) })
 
 	s := CreateServer()
 	s.EnablePprof()

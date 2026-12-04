@@ -215,14 +215,14 @@ func LoadFromEnv() {
 
     // 解析字符串
     for envVar, configField := range envVarsString {
-        if v := os.Getenv(envVar); len(v) != 0 {
+        if v := os.Getenv(envVar); v != "" {
             *configField = v
         }
     }
 
     // 解析整数
     for envVar, configField := range envVarsInt {
-        if v := os.Getenv(envVar); len(v) != 0 {
+        if v := os.Getenv(envVar); v != "" {
             v, err := strconv.Atoi(v)
             if err != nil {
                 continue
@@ -233,13 +233,13 @@ func LoadFromEnv() {
 
     // 解析布尔值
     for envVar, configField := range envVarsBool {
-        if v := os.Getenv(envVar); len(v) != 0 {
+        if v := os.Getenv(envVar); v != "" {
             *configField = v == "true"
         }
     }
 
     // 特殊处理：测速文件列表 (空格分隔)
-    if v := os.Getenv("SPEEDTEST_FILE_LIST"); len(v) != 0 {
+    if v := os.Getenv("SPEEDTEST_FILE_LIST"); v != "" {
         fileLists := strings.Split(v, " ")
         Config.SpeedtestFileList = fileLists
     }
@@ -247,7 +247,7 @@ func LoadFromEnv() {
     // 特殊处理：单次响应字节上限（须在过滤列表之前解析）
     // 上限最大 1GB，超过则记 WARN 并保留默认值
     Config.SpeedtestMaxFileSize = DefaultSpeedtestMaxFileSize
-    if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); len(v) != 0 {
+    if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); v != "" {
         size, err := ParseSize(v)
         switch {
         case err != nil:
@@ -259,8 +259,9 @@ func LoadFromEnv() {
         }
     }
 
-    // 剔除超过上限的档位（前端下拉框直接使用该列表）
-    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
+    // 校验档位：无法解析或超过上限的档位不会被服务
+    // （前端下拉框使用的是过滤后的有效列表 config.SpeedtestFiles()）
+    logDroppedSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 
     // 日志
     if !IsInternalCall {
@@ -300,6 +301,8 @@ func LoadFromEnv() {
 - `SPEEDTEST_MAX_FILE_SIZE` 的**支持上限为 1GB**：更大的值会记 WARN 并保留默认值 —— 超过 1GB 的响应没有实际意义，只会放大出口流量
 - 档位被剔除时同样会记 WARN，并说明能否保留：**上限以内的**档位可调高 `SPEEDTEST_MAX_FILE_SIZE` 保留；
   **超过 1GB 支持上限**的档位（如 `100GB`）永远无法保留 —— 上限本身有天花板，调高配置也会被拒绝
+- **默认档位列表已下线 `100GB`**：该档位超过 1GB 支持上限，既不会被服务，也不会下发给前端；
+  仍显式配置 `SPEEDTEST_FILE_LIST=... 100GB` 的部署会在启动日志里看到剔除告警，档位不会自动恢复
 - 布尔值必须为 "true" 或 "false"
 - 数字值使用字符串表示，自动转换
 
@@ -533,7 +536,7 @@ eventSource.addEventListener('Config', (e) => {
 ### 10.1 数字转换错误
 
 ```go
-if v := os.Getenv(envVar); len(v) != 0 {
+if v := os.Getenv(envVar); v != "" {
     v, err := strconv.Atoi(v)
     if err != nil {
         continue  // 忽略无效数字，保留默认值

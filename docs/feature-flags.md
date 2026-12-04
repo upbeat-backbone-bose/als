@@ -40,6 +40,10 @@ type ALSConfig struct {
     PublicIPv4      string
     PublicIPv6      string
     
+    // iPerf3 配置
+    Iperf3StartPort int
+    Iperf3EndPort   int
+    
     // 测速配置
     SpeedtestFileList []string
     SpeedtestMaxFileSize int64
@@ -58,10 +62,6 @@ type ALSConfig struct {
     
     // pprof 调试端点开关（内部字段，不下发给前端）
     FeaturePprof bool
-    
-    // iPerf3 配置
-    Iperf3StartPort int
-    Iperf3EndPort   int
 }
 ```
 
@@ -147,6 +147,7 @@ func LoadFromEnv() {
     envVarsBool := map[string]*bool{
         "DISPLAY_TRAFFIC":           &Config.FeatureIfaceTraffic,
         "ENABLE_SPEEDTEST":          &Config.FeatureLibrespeed,
+        "ENABLE_PPROF":              &Config.FeaturePprof,
         "UTILITIES_SPEEDTESTDOTNET": &Config.FeatureSpeedtestDotNet,
         "UTILITIES_PING":            &Config.FeaturePing,
         "UTILITIES_FAKESHELL":       &Config.FeatureShell,
@@ -154,24 +155,23 @@ func LoadFromEnv() {
         "UTILITIES_MTR":             &Config.FeatureMTR,
         "UTILITIES_FILESPEEDTEST":   &Config.FeatureFileSpeedtest,
         "UTILITIES_TRACEROUTE":      &Config.FeatureTraceroute,
-        "ENABLE_PPROF":              &Config.FeaturePprof,
     }
 
     for envVar, configField := range envVarsBool {
-        if v := os.Getenv(envVar); len(v) != 0 {
+        if v := os.Getenv(envVar); v != "" {
             *configField = v == "true"
         }
     }
     
     // 处理 SPEEDTEST_FILE_LIST 特殊配置
-    if v := os.Getenv("SPEEDTEST_FILE_LIST"); len(v) != 0 {
+    if v := os.Getenv("SPEEDTEST_FILE_LIST"); v != "" {
         fileLists := strings.Split(v, " ")
         Config.SpeedtestFileList = fileLists
     }
     
     // 处理 SPEEDTEST_MAX_FILE_SIZE 特殊配置（单次响应字节上限，最大 1GB）
     Config.SpeedtestMaxFileSize = DefaultSpeedtestMaxFileSize
-    if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); len(v) != 0 {
+    if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); v != "" {
         size, err := ParseSize(v)
         switch {
         case err != nil:
@@ -183,8 +183,9 @@ func LoadFromEnv() {
         }
     }
     
-    // 剔除超过上限的测速档位
-    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
+    // 校验档位：无法解析或超过上限的档位不会被服务
+    // （前端下拉框使用的是过滤后的有效列表 config.SpeedtestFiles()）
+    logDroppedSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 }
 ```
 

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"math"
+	"strconv"
 	"testing"
 )
 
@@ -79,6 +81,12 @@ func TestParseSize(t *testing.T) {
 
 // FuzzParseSize guards the parser against inputs that slip past the regex
 // or produce a byte count that does not match the label.
+//
+// The oracle recomputes the expected count from the label itself, so the
+// target fails against a parser that multiplies before it checks: the
+// pre-fix implementation returned the wrapped value for "16777217TB"
+// (exactly 1 TiB) and the old assertion -- "positive or zero" -- was happy
+// with it.
 func FuzzParseSize(f *testing.F) {
 	f.Add("1MB")
 	f.Add("1GB")
@@ -96,6 +104,29 @@ func FuzzParseSize(f *testing.F) {
 		}
 		if got <= 0 {
 			t.Errorf("ParseSize(%q) = %d; want a positive byte count", input, got)
+		}
+
+		// A successful parse must be the label's own value.
+		matches := sizePattern.FindStringSubmatch(input)
+		if matches == nil {
+			t.Fatalf("ParseSize(%q) = %d without an error, but the label does not match the pattern", input, got)
+		}
+		num, convErr := strconv.ParseInt(matches[1], 10, 64)
+		if convErr != nil {
+			t.Fatalf("ParseSize(%q) = %d without an error, but the number does not fit in an int64", input, got)
+		}
+		unit, ok := unitBytes[matches[2]]
+		if !ok {
+			t.Fatalf("ParseSize(%q) = %d without an error, but the unit %q is unknown", input, got, matches[2])
+		}
+		// The overflow check must happen before the multiplication, so an
+		// input that cannot be represented has to be rejected.
+		if num > math.MaxInt64/unit {
+			t.Errorf("ParseSize(%q) = %d; the value overflows int64 and must be rejected", input, got)
+			return
+		}
+		if want := num * unit; got != want {
+			t.Errorf("ParseSize(%q) = %d; want %d", input, got, want)
 		}
 	})
 }
