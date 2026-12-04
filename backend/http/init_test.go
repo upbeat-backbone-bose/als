@@ -251,6 +251,62 @@ func TestEnablePprofIsIdempotent(t *testing.T) {
 	}
 }
 
+// TestServerNeverUsesDefaultServeMux guards a latent pprof exposure.
+//
+// Importing net/http/pprof registers its handlers on http.DefaultServeMux
+// in an init() function, and that happens whether or not EnablePprof() was
+// ever called. The als HTTP server must therefore never route to
+// http.DefaultServeMux: if it did, /debug/pprof/* would be served even with
+// ENABLE_PPROF unset and the opt-in gate would be silently bypassed.
+func TestServerNeverUsesDefaultServeMux(t *testing.T) {
+	s := CreateServer()
+	s.SetListen("127.0.0.1:0")
+
+	srv := newHTTPServer(s)
+	if srv.Handler == nil {
+		t.Fatal("http.Server has no Handler")
+	}
+	if srv.Handler == http.DefaultServeMux {
+		t.Error("http.Server must not use http.DefaultServeMux: the net/http/pprof handlers are registered there")
+	}
+}
+
+// TestWithMaxSecondsClampsTheQuery pins the upper bound on the pprof
+// sampling duration. The standard library handlers apply no bound of their
+// own, so without the clamp an enabled pprof endpoint would let an
+// anonymous caller pin a profiler on the host for an arbitrary time.
+//
+// The handler is exercised through a stub rather than the real pprof
+// endpoint: the real one would actually profile for the clamped duration.
+func TestWithMaxSecondsClampsTheQuery(t *testing.T) {
+	var seen string
+	h := withMaxSeconds(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.URL.Query().Get("seconds")
+	})
+
+	tests := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{name: "above the bound is clamped", query: "seconds=999", want: "60"},
+		{name: "at the bound is untouched", query: "seconds=60", want: "60"},
+		{name: "below the bound is untouched", query: "seconds=5", want: "5"},
+		{name: "not a number is untouched", query: "seconds=abc", want: "abc"},
+		{name: "absent stays absent", query: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen = ""
+			req := httptest.NewRequest(http.MethodGet, "/debug/pprof/profile?"+tt.query, http.NoBody)
+			h(httptest.NewRecorder(), req)
+			if seen != tt.want {
+				t.Errorf("seconds = %q; want %q", seen, tt.want)
+			}
+		})
+	}
+}
+
 // TestServerTimeoutsAreSet pins the contract that the http.Server built
 // by (*Server).Start has non-zero timeouts on every field that protects
 // against Slowloris-style attacks (read header hang, slow read, slow
