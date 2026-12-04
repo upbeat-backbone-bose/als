@@ -276,13 +276,20 @@ func TestServerNeverUsesDefaultServeMux(t *testing.T) {
 // own, so without the clamp an enabled pprof endpoint would let an
 // anonymous caller pin a profiler on the host for an arbitrary time.
 //
-// The handler is exercised through a stub rather than the real pprof
-// endpoint: the real one would actually profile for the clamped duration.
+// The middleware is exercised through a stub route rather than the real
+// pprof endpoint: the real one would actually sample for the clamped
+// duration. The stub reads the value the way the standard library reads
+// it -- r.FormValue("seconds") -- so the test proves the handler sees
+// the clamped value, not merely that the query string was rewritten.
+//
+// The float rows are the regression guard for the trace endpoint:
+// pprof.Trace parses "seconds" with strconv.ParseFloat, so a literal
+// like "1e9" is a valid duration for it even though strconv.Atoi
+// rejects it. An integer-only guard let those literals through
+// untouched, and /debug/pprof/trace?seconds=1e9 pinned the tracer for
+// years.
 func TestWithMaxSecondsClampsTheQuery(t *testing.T) {
-	var seen string
-	h := withMaxSeconds(func(w http.ResponseWriter, r *http.Request) {
-		seen = r.URL.Query().Get("seconds")
-	})
+	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
 		name  string
@@ -292,18 +299,65 @@ func TestWithMaxSecondsClampsTheQuery(t *testing.T) {
 		{name: "above the bound is clamped", query: "seconds=999", want: "60"},
 		{name: "at the bound is untouched", query: "seconds=60", want: "60"},
 		{name: "below the bound is untouched", query: "seconds=5", want: "5"},
+		{name: "float above the bound is clamped", query: "seconds=999.9", want: "60"},
+		{name: "exponent above the bound is clamped", query: "seconds=1e3", want: "60"},
+		{name: "huge exponent above the bound is clamped", query: "seconds=1e9", want: "60"},
+		{name: "out of float range is clamped", query: "seconds=1e999", want: "60"},
+		{name: "out of int range is clamped", query: "seconds=99999999999999999999", want: "60"},
+		{name: "negative is untouched", query: "seconds=-5", want: "-5"},
+		{name: "zero is untouched", query: "seconds=0", want: "0"},
 		{name: "not a number is untouched", query: "seconds=abc", want: "abc"},
 		{name: "absent stays absent", query: "", want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			seen = ""
-			req := httptest.NewRequest(http.MethodGet, "/debug/pprof/profile?"+tt.query, http.NoBody)
-			h(httptest.NewRecorder(), req)
+			var seen string
+			r := gin.New()
+			r.GET("/probe", withMaxSeconds(), func(c *gin.Context) {
+				seen = c.Request.FormValue("seconds")
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/probe?"+tt.query, http.NoBody)
+			r.ServeHTTP(httptest.NewRecorder(), req)
+
 			if seen != tt.want {
 				t.Errorf("seconds = %q; want %q", seen, tt.want)
 			}
 		})
+	}
+}
+
+// TestPprofDeltaProfileRoutesAreClamped proves the clamp is wired to the
+// whole pprof group, not only to the CPU-profile and the trace endpoint.
+//
+// The delta-profile handlers honour "seconds" as well: the standard
+// library sleeps for the requested duration while holding a profile
+// snapshot in memory. A value the standard library cannot parse at all
+// ("1e9") is rejected outright with 400, which is fast.
+//
+// So an unclamped route answers 400 within milliseconds, while a clamped
+// route is still sampling after a second. The assertion distinguishes
+// the two without waiting for the full 60 second sampling window.
+func TestPprofDeltaProfileRoutesAreClamped(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	s := CreateServer()
+	s.EnablePprof()
+
+	done := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/heap?seconds=1e9", http.NoBody)
+		w := httptest.NewRecorder()
+		s.engine.ServeHTTP(w, req)
+		done <- w.Code
+	}()
+
+	select {
+	case code := <-done:
+		t.Fatalf("GET /debug/pprof/heap?seconds=1e9 answered %d immediately; "+
+			"the seconds clamp is not applied to the delta-profile routes", code)
+	case <-time.After(time.Second):
+		// Still sampling: the request was clamped to 60 seconds.
 	}
 }
 

@@ -179,8 +179,18 @@ func TestHandleFakeFileExceedingCapIsRefused(t *testing.T) {
 // unreachable from the HTTP surface. "16777217TB" used to wrap to exactly
 // 1 TiB -- a positive number that passed the "> 0" sanity check -- and
 // would have been served as a terabyte-sized response.
+//
+// The refusal has to come from the parser, not from the cap: the cap
+// check answers "404 file not found", the parser answers "Invalid file
+// size". Without the body assertion the test would pass even with the
+// overflow fix reverted, because the cap check would refuse the wrapped
+// 1 TiB value anyway.
 func TestHandleFakeFileOverflowSizeIsRefused(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+
+	if _, err := sizeToBytes("16777217TB"); err == nil {
+		t.Error("sizeToBytes(\"16777217TB\") must fail: the value overflows int64")
+	}
 
 	prev := config.Config
 	config.Config = &config.ALSConfig{
@@ -199,15 +209,30 @@ func TestHandleFakeFileOverflowSizeIsRefused(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Errorf("status = %d; want 404; body = %q", w.Code, w.Body.String())
 	}
+	if body := w.Body.String(); body != "Invalid file size" {
+		t.Errorf("body = %q; want %q (the parser must reject the overflowing size)", body, "Invalid file size")
+	}
 	if cl := w.Header().Get("Content-Length"); cl != "" {
 		t.Errorf("Content-Length = %q; want empty (no oversized response)", cl)
 	}
 }
 
-// TestHandleFakeFileCaseVariantIsRefused covers the filename pattern: the
-// unit is case-sensitive, so "100gb.test" is not a valid size label.
+// TestHandleFakeFileCaseVariantIsRefused pins that a size label is
+// case-sensitive: "100gb" is not a valid label, so no such file is ever
+// served.
+//
+// The filename pattern and the allow list reject the lower-case spelling
+// as well, so the parser is asserted directly here -- that is the
+// property the frontend relies on when it turns the configured labels
+// into the size picker.
 func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+
+	for _, label := range []string{"100gb", "100Gb", "100gB", "1mb"} {
+		if _, err := sizeToBytes(label); err == nil {
+			t.Errorf("sizeToBytes(%q) must fail: the unit is case-sensitive", label)
+		}
+	}
 
 	prev := config.Config
 	config.Config = &config.ALSConfig{
@@ -219,7 +244,7 @@ func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 	r := gin.New()
 	r.GET("/file/:filename", HandleFakeFile)
 
-	for _, filename := range []string{"100gb.test", "100G%20b.test", "0100GB.test"} {
+	for _, filename := range []string{"100gb.test", "100Gb.test", "100gB.test"} {
 		t.Run(filename, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/file/"+filename, http.NoBody)
 			w := httptest.NewRecorder()

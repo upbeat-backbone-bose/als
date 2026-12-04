@@ -64,16 +64,27 @@ func LoadFromEnv() {
 
 	// The per-response byte cap has to be resolved before the file list is
 	// filtered, because the filter compares against it.
+	//
+	// The field is reset first so LoadFromEnv stays idempotent: a call
+	// that follows an earlier call with SPEEDTEST_MAX_FILE_SIZE set must
+	// not inherit that value when the variable is gone or malformed.
+	Config.SpeedtestMaxFileSize = DefaultSpeedtestMaxFileSize
 	if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); v != "" {
 		size, err := ParseSize(v)
-		if err != nil {
+		switch {
+		case err != nil:
 			log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v; keeping %d bytes", v, err, Config.SpeedtestMaxFileSize)
-		} else {
+		case size > MaxSupportedSpeedtestFileSize:
+			log.Default().Printf("WARN: SPEEDTEST_MAX_FILE_SIZE %q (%d bytes) exceeds the supported maximum of %d bytes (1GB); keeping %d bytes", v, size, MaxSupportedSpeedtestFileSize, Config.SpeedtestMaxFileSize)
+		default:
 			Config.SpeedtestMaxFileSize = size
 		}
 	}
 
-	Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, Config.SpeedtestMaxFileSize)
+	// The filter compares against the accessor, so the list and the
+	// request handlers always agree on the effective cap even when the
+	// raw field was left unset.
+	Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 
 	if !IsInternalCall {
 		log.Default().Println("Loading config from environment variables...")
@@ -86,8 +97,9 @@ func LoadFromEnv() {
 // The list is the frontend's size picker (it is shipped to the client as
 // the "speedtest_files" field), so a dropped entry disappears from the UI
 // instead of turning into a button that 404s. Each drop is logged: an
-// operator who asked for a 100GB file must learn that the cap silently
-// removed it, and how to keep it.
+// operator who asked for a 100GB file must learn that the cap removed
+// it -- 100GB is above the supported maximum of 1GB and is never
+// served.
 func filterSpeedtestFiles(files []string, maxSize int64) []string {
 	if len(files) == 0 {
 		return files

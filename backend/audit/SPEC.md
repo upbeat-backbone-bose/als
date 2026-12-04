@@ -116,7 +116,19 @@ session middleware entirely.
   standard library handlers read `seconds` straight from the query string
   and apply no upper bound of their own, so `/debug/pprof/profile?seconds=999`
   would pin a profiler on the host for 999 seconds. The value is clamped to
-  60 seconds for both `/profile` and `/trace`.
+  60 seconds for **every route of the group** — the CPU profile, the
+  execution trace and the delta profiles (`/allocs`, `/block`, `/heap`,
+  `/mutex`, `/goroutine`, `/threadcreate`), which honour `seconds` as
+  well and sleep for it while holding a profile snapshot in memory.
+- The clamp MUST parse the value the way the standard library parses it.
+  The handlers do not agree on the format: `pprof.Profile` and the delta
+  profiles use `strconv.ParseInt`, but `pprof.Trace` uses
+  `strconv.ParseFloat`. A float literal (`?seconds=1e9`, `?seconds=999.9`)
+  is therefore a valid duration for `/debug/pprof/trace` even though
+  `strconv.Atoi` rejects it — an integer-only guard lets those literals
+  through untouched and the tracer is pinned for years. The clamp parses
+  with `strconv.ParseFloat` and treats `strconv.ErrRange` as "too large",
+  so no literal can slip past.
 - Importing `net/http/pprof` registers its handlers on
   `http.DefaultServeMux` in an `init()` function — that happens whether or
   not `EnablePprof()` was called, so the gate alone does not remove the
@@ -137,13 +149,25 @@ download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
   defaults to 6 download streams and 3 upload streams) and each of them
   stays within the cap. No concurrency budget is involved.
 - The cap MUST hold exactly, including when it is smaller than a single
-  chunk. The chunk count is rounded up to at least one chunk (an empty
-  response would make the throughput measurement meaningless), so clamping
-  the chunk count alone would overshoot the cap by a whole chunk. The byte
-  total is clamped separately.
-- `ckSize` keeps its protocol range (the upstream worker documents it as
-  "how much garbage data to generate in megabytes (4-1024)"). An oversized
-  `ckSize` is **clamped**, never rejected, so the worker stays compatible.
+  chunk. The chunk count is at least one chunk (an empty response would
+  make the throughput measurement meaningless), so clamping the chunk
+  count alone would overshoot the cap by a whole chunk. The byte total is
+  clamped separately, and the response delivers exactly
+  `min(requested bytes, cap)` — clamping the *chunk count* against the
+  cap instead would round the cap down to whole chunks and under-deliver
+  (a 1500 KB cap would answer with 1 MiB).
+- The cap has a **supported maximum of 1 GiB** (`config.MaxSupportedSpeedtestFileSize`).
+  A larger `SPEEDTEST_MAX_FILE_SIZE` is refused with a WARN and the
+  previous value is kept: a larger response buys nothing measurable and
+  the LibreSpeed protocol caps the garbage chunks at 1024 MiB anyway, so
+  a cap above 1 GiB could never be honoured by both speedtest endpoints.
+  Consequently the `100GB` tier is never served and never offered.
+- `ckSize` is accepted as-is when it is a positive integer and only its
+  **upper** bound is clamped to the protocol maximum of 1024 chunks (the
+  upstream worker documents its own range as "how much garbage data to
+  generate in megabytes (4-1024)"). The server enforces no lower bound
+  of 4 and never rejects an out-of-range value, so the worker stays
+  compatible.
 - The size label MUST be parsed without an integer overflow: the check
   happens **before** the multiplication. Multiplying first and validating
   afterwards is not safe — `16777217TB` wraps to exactly 1 TiB, a positive
@@ -156,11 +180,15 @@ download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
      `16777217TB`;
   2. the fake-file handler refuses an over-cap size with 404 and emits no
      `Content-Length`;
-  3. `maxDownloadChunksForResponse` returns the protocol maximum under the
-     default cap and the cap-derived value under a smaller cap;
-  4. an oversized `ckSize` is clamped to the cap, not rejected;
+  3. `downloadChunkCount` returns the protocol maximum for an oversized
+     `ckSize` and the default of 4 for a missing or malformed one;
+  4. an oversized `ckSize` is clamped to the protocol maximum, not
+     rejected;
   5. the download body never exceeds the cap, including caps below one
-     chunk.
+     chunk, and equals the cap exactly when the cap falls between two
+     chunks;
+  6. a `SPEEDTEST_MAX_FILE_SIZE` above the supported maximum is refused
+     and the default is kept.
 
 ## 2. Invariants (must NOT change)
 
@@ -235,9 +263,9 @@ will be Tier 3 with property-based tests on the WebSocket handshake.
 | B3 (GetContext goroutine terminates) | `backend/als/client/client_test.go` | `TestGetContextTerminatesOnParentCancel`, `TestGetContextTerminatesOnRequestCancel` |
 | B4 (pprof opt-in) | `backend/http/init_test.go` | `TestPprofNotRegisteredByDefault`, `TestPprofRegisteredWhenEnabled`, `TestEnablePprofIsIdempotent` |
 | B4 (pprof env switch) | `backend/config/config_test.go` | `TestLoadFromEnvPprofIsOffByDefault`, `TestLoadFromEnvPprofOptIn` |
-| B4 (sampling bound) | `backend/http/init_test.go` | `TestWithMaxSecondsClampsTheQuery` |
+| B4 (sampling bound) | `backend/http/init_test.go` | `TestWithMaxSecondsClampsTheQuery`, `TestPprofDeltaProfileRoutesAreClamped` |
 | B4 (no DefaultServeMux fallback) | `backend/http/init_test.go` | `TestServerNeverUsesDefaultServeMux` |
 | B5 (size parser is overflow safe) | `backend/config/size_test.go` | `TestParseSize`, `FuzzParseSize` |
-| B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestFilterSpeedtestFiles`, `TestMaxSpeedtestFileSizeFallbacks` |
+| B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestMaxFileSizeAboveSupportedMaximumIsRejected`, `TestLoadFromEnvSpeedtestMaxFileSizeResetsBetweenCalls`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListFilteredByLoweredCap`, `TestLoadFromEnvSpeedtestFileListDropsEntryAboveSupportedMaximum`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestFilterSpeedtestFiles`, `TestFilterSpeedtestFilesUsesEffectiveCap`, `TestMaxSpeedtestFileSizeFallbacks` |
 | B5 (fake-file cap) | `backend/als/controller/speedtest/fakefile_handler_test.go` | `TestHandleFakeFileExceedingCapIsRefused`, `TestHandleFakeFileOverflowSizeIsRefused`, `TestHandleFakeFileCaseVariantIsRefused` |
-| B5 (LibreSpeed clamp) | `backend/als/controller/speedtest/librespeed_test.go` | `TestMaxDownloadChunksForResponse`, `TestMaxDownloadChunksCoversWorkerDefault`, `TestHandleDownloadClampsToCap`, `TestHandleDownloadNeverExceedsCap` |
+| B5 (LibreSpeed clamp) | `backend/als/controller/speedtest/librespeed_test.go` | `TestDownloadChunkCount`, `TestHandleDownloadClampsToCap`, `TestHandleDownloadNeverExceedsCap`, `TestHandleDownloadCkSizeCappedAt1024` |

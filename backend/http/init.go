@@ -82,13 +82,19 @@ func (e *Server) EnablePprof() {
 }
 
 func (e *Server) registerPprof() {
-	g := e.engine.Group("/debug/pprof")
+	// The clamp is a group middleware on purpose: every pprof handler
+	// honours the "seconds" query parameter -- the CPU profile and the
+	// execution trace explicitly, the delta profiles
+	// (/allocs, /block, /heap, ...) implicitly -- and the standard
+	// library applies no upper bound of its own. One middleware covers
+	// every path of the group.
+	g := e.engine.Group("/debug/pprof", withMaxSeconds())
 	g.GET("/", gin.WrapH(http.HandlerFunc(pprof.Index)))
 	g.GET("/cmdline", gin.WrapH(http.HandlerFunc(pprof.Cmdline)))
-	g.GET("/profile", gin.WrapH(withMaxSeconds(http.HandlerFunc(pprof.Profile))))
+	g.GET("/profile", gin.WrapH(http.HandlerFunc(pprof.Profile)))
 	g.POST("/symbol", gin.WrapH(http.HandlerFunc(pprof.Symbol)))
 	g.GET("/symbol", gin.WrapH(http.HandlerFunc(pprof.Symbol)))
-	g.GET("/trace", gin.WrapH(withMaxSeconds(http.HandlerFunc(pprof.Trace))))
+	g.GET("/trace", gin.WrapH(http.HandlerFunc(pprof.Trace)))
 	g.GET("/allocs", gin.WrapH(pprof.Handler("allocs")))
 	g.GET("/block", gin.WrapH(pprof.Handler("block")))
 	g.GET("/goroutine", gin.WrapH(pprof.Handler("goroutine")))
@@ -97,29 +103,43 @@ func (e *Server) registerPprof() {
 	g.GET("/threadcreate", gin.WrapH(pprof.Handler("threadcreate")))
 }
 
-// maxProfileSeconds bounds how long the CPU profile and the execution
-// trace may run.
+// maxProfileSeconds bounds how long a pprof sampling handler may run.
 //
 // The standard library handlers read the duration straight from the
 // "seconds" query parameter and apply no upper bound of their own, so
 // /debug/pprof/profile?seconds=999 would pin a profiler on the host for
-// 999 seconds. The pprof group is opt-in, but an operator who flipped the
-// switch for a short incident should not silently publish an unbounded
-// CPU-burn knob to the world.
+// 999 seconds -- and the delta-profile handlers sleep for the requested
+// duration while holding a profile snapshot in memory. The pprof group
+// is opt-in, but an operator who flipped the switch for a short incident
+// should not silently publish an unbounded CPU-burn knob to the world.
 const maxProfileSeconds = 60
 
-// withMaxSeconds clamps the "seconds" query parameter of a pprof handler
-// to maxProfileSeconds.
-func withMaxSeconds(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if v := r.URL.Query().Get("seconds"); v != "" {
-			if sec, err := strconv.Atoi(v); err == nil && sec > maxProfileSeconds {
-				q := r.URL.Query()
+// withMaxSeconds clamps the "seconds" query parameter of every pprof
+// handler to maxProfileSeconds.
+//
+// The value is parsed the way the standard library parses it, because the
+// handlers do not agree on the format:
+//
+//   - pprof.Profile and the delta profiles use strconv.ParseInt(.., 64)
+//   - pprof.Trace uses strconv.ParseFloat(.., 64)
+//
+// A float literal ("1e9", "999.9") is therefore a valid duration for
+// /debug/pprof/trace even though strconv.Atoi rejects it. An
+// integer-only guard would let those literals through untouched and the
+// handler would honour them, so the clamp parses with ParseFloat and
+// recognises both notations. strconv.ErrRange (a literal too large to
+// represent) counts as "too large" as well, so no literal can slip past.
+func withMaxSeconds() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if v := c.Request.URL.Query().Get("seconds"); v != "" {
+			sec, err := strconv.ParseFloat(v, 64)
+			if (err == nil || errors.Is(err, strconv.ErrRange)) && sec > maxProfileSeconds {
+				q := c.Request.URL.Query()
 				q.Set("seconds", strconv.Itoa(maxProfileSeconds))
-				r.URL.RawQuery = q.Encode()
+				c.Request.URL.RawQuery = q.Encode()
 			}
 		}
-		h(w, r)
+		c.Next()
 	}
 }
 
