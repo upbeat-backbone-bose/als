@@ -41,7 +41,7 @@ func buildClientConfig(cfg *config.ALSConfig, clientIP string) ClientConfig {
 		Location:               cfg.Location,
 		PublicIPv4:             cfg.PublicIPv4,
 		PublicIPv6:             cfg.PublicIPv6,
-		SpeedtestFileList:      cfg.SpeedtestFileList,
+		SpeedtestFileList:      config.SpeedtestFilesOf(cfg),
 		SponsorMessage:         cfg.SponsorMessage,
 		FeaturePing:            cfg.FeaturePing,
 		FeatureShell:           cfg.FeatureShell,

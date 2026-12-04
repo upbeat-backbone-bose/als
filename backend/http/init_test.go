@@ -304,6 +304,9 @@ func TestWithMaxSecondsClampsTheQuery(t *testing.T) {
 		{name: "huge exponent above the bound is clamped", query: "seconds=1e9", want: "60"},
 		{name: "out of float range is clamped", query: "seconds=1e999", want: "60"},
 		{name: "out of int range is clamped", query: "seconds=99999999999999999999", want: "60"},
+		{name: "NaN is clamped", query: "seconds=NaN", want: "60"},
+		{name: "infinity is clamped", query: "seconds=Inf", want: "60"},
+		{name: "negative infinity is untouched", query: "seconds=-Inf", want: "-Inf"},
 		{name: "negative is untouched", query: "seconds=-5", want: "-5"},
 		{name: "zero is untouched", query: "seconds=0", want: "0"},
 		{name: "not a number is untouched", query: "seconds=abc", want: "abc"},
@@ -322,6 +325,59 @@ func TestWithMaxSecondsClampsTheQuery(t *testing.T) {
 
 			if seen != tt.want {
 				t.Errorf("seconds = %q; want %q", seen, tt.want)
+			}
+		})
+	}
+}
+
+// TestWithMaxSecondsKeepsTheRawQuery pins that the clamp rewrites the
+// "seconds" parameter alone.
+//
+// pprof.Symbol (GET) parses the RAW query string as a list of program
+// counters, so a blanket re-encode of the query (url.Values.Encode)
+// appends "=" to every valueless parameter and breaks the lookup. The
+// clamp therefore copies every other parameter byte for byte.
+func TestWithMaxSecondsKeepsTheRawQuery(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var rawQuery, seconds string
+	r := gin.New()
+	r.GET("/probe", withMaxSeconds(), func(c *gin.Context) {
+		rawQuery = c.Request.URL.RawQuery
+		seconds = c.Request.FormValue("seconds")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/probe?seconds=999&0x4011b0&debug=1", http.NoBody)
+	r.ServeHTTP(httptest.NewRecorder(), req)
+
+	if seconds != "60" {
+		t.Errorf("seconds = %q; want %q", seconds, "60")
+	}
+	if want := "seconds=60&0x4011b0&debug=1"; rawQuery != want {
+		t.Errorf("RawQuery = %q; want %q", rawQuery, want)
+	}
+}
+
+// TestClampSecondsQueryClampsEverySpelling covers the percent-encoded
+// spelling of the parameter: the standard library decodes the key, so
+// "%73econds" is a valid "seconds" for r.FormValue and has to be clamped
+// as well.
+func TestClampSecondsQueryClampsEverySpelling(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain parameter", in: "seconds=999", want: "seconds=60"},
+		{name: "percent-encoded key", in: "%73econds=999", want: "seconds=60"},
+		{name: "other parameters are copied", in: "seconds=999&0x4011b0", want: "seconds=60&0x4011b0"},
+		{name: "a different parameter is untouched", in: "other=999", want: "other=999"},
+		{name: "an empty query is untouched", in: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := clampSecondsQuery(tt.in, 60); got != tt.want {
+				t.Errorf("clampSecondsQuery(%q, 60) = %q; want %q", tt.in, got, tt.want)
 			}
 		})
 	}

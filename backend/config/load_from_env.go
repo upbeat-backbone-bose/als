@@ -81,10 +81,15 @@ func LoadFromEnv() {
 		}
 	}
 
-	// The filter compares against the accessor, so the list and the
-	// request handlers always agree on the effective cap even when the
-	// raw field was left unset.
-	Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
+	// The configured list is validated against the cap, but it is NOT
+	// replaced by the filtered result: the raw list is the base the filter
+	// is applied to, and LoadFromEnv has to stay idempotent -- a call that
+	// follows an earlier call with a lowered cap must not inherit the
+	// entries that call dropped.
+	//
+	// The effective list (what is served and what the client is offered)
+	// is derived from the raw list by SpeedtestFiles() on every use.
+	logDroppedSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 
 	if !IsInternalCall {
 		log.Default().Println("Loading config from environment variables...")
@@ -94,29 +99,64 @@ func LoadFromEnv() {
 // filterSpeedtestFiles drops every configured test-file size that is
 // invalid or larger than the per-response byte cap.
 //
-// The list is the frontend's size picker (it is shipped to the client as
-// the "speedtest_files" field), so a dropped entry disappears from the UI
-// instead of turning into a button that 404s. Each drop is logged: an
-// operator who asked for a 100GB file must learn that the cap removed
-// it -- 100GB is above the supported maximum of 1GB and is never
-// served.
+// It is silent: the accessor calls it on every request. The dropped
+// entries are reported once, when the configuration is loaded (see
+// logDroppedSpeedtestFiles).
 func filterSpeedtestFiles(files []string, maxSize int64) []string {
+	kept, _ := splitSpeedtestFiles(files, maxSize)
+	return kept
+}
+
+// speedtestFileDrop describes a configured tier that will not be served.
+type speedtestFileDrop struct {
+	label string
+	size  int64
+	err   error
+}
+
+// splitSpeedtestFiles partitions the configured tiers into the ones that
+// fit the cap and the ones that will not be served, with the reason for
+// every drop.
+func splitSpeedtestFiles(files []string, maxSize int64) ([]string, []speedtestFileDrop) {
 	if len(files) == 0 {
-		return files
+		return files, nil
 	}
 
 	kept := make([]string, 0, len(files))
+	var dropped []speedtestFileDrop
 	for _, item := range files {
 		size, err := ParseSize(item)
-		if err != nil {
-			log.Default().Printf("WARN: invalid SPEEDTEST_FILE_LIST entry %q: %v; dropped", item, err)
-			continue
+		switch {
+		case err != nil:
+			dropped = append(dropped, speedtestFileDrop{label: item, err: err})
+		case size > maxSize:
+			dropped = append(dropped, speedtestFileDrop{label: item, size: size})
+		default:
+			kept = append(kept, item)
 		}
-		if size > maxSize {
-			log.Default().Printf("WARN: SPEEDTEST_FILE_LIST entry %q (%d bytes) exceeds SPEEDTEST_MAX_FILE_SIZE (%d bytes); dropped. Raise SPEEDTEST_MAX_FILE_SIZE to keep it.", item, size, maxSize)
-			continue
-		}
-		kept = append(kept, item)
 	}
-	return kept
+	return kept, dropped
+}
+
+// logDroppedSpeedtestFiles reports every configured tier that will not be
+// served: an invalid label, or one that does not fit the cap.
+//
+// The tiers the client is offered are the effective list
+// (SpeedtestFiles), so a dropped entry disappears from the UI instead of
+// turning into a button that 404s. Each drop is logged: an operator who
+// asked for a 100GB file must learn why it is missing.
+func logDroppedSpeedtestFiles(files []string, maxSize int64) {
+	_, dropped := splitSpeedtestFiles(files, maxSize)
+	for _, d := range dropped {
+		switch {
+		case d.err != nil:
+			log.Default().Printf("WARN: invalid SPEEDTEST_FILE_LIST entry %q: %v; dropped", d.label, d.err)
+		case d.size > MaxSupportedSpeedtestFileSize:
+			// The cap can never be raised above the supported maximum, so
+			// "raise the cap" would be advice the operator cannot follow.
+			log.Default().Printf("WARN: SPEEDTEST_FILE_LIST entry %q (%d bytes) is above the supported maximum of %d bytes (1GB); dropped and never served", d.label, d.size, MaxSupportedSpeedtestFileSize)
+		default:
+			log.Default().Printf("WARN: SPEEDTEST_FILE_LIST entry %q (%d bytes) exceeds SPEEDTEST_MAX_FILE_SIZE (%d bytes); dropped. Raise SPEEDTEST_MAX_FILE_SIZE to keep it.", d.label, d.size, maxSize)
+		}
+	}
 }

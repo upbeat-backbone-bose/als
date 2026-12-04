@@ -427,8 +427,8 @@ func TestFilterSpeedtestFilesUsesEffectiveCap(t *testing.T) {
 }
 
 // TestLoadFromEnvSpeedtestFileListFilteredByCap covers the list filter:
-// sizes larger than the cap are dropped so the frontend never offers a
-// file the backend would refuse.
+// sizes larger than the cap are dropped from the effective list so the
+// frontend never offers a file the backend would refuse.
 func TestLoadFromEnvSpeedtestFileListFilteredByCap(t *testing.T) {
 	withEnv(t, map[string]string{
 		"SPEEDTEST_FILE_LIST":     "1MB 10MB 100MB 1GB 100GB",
@@ -440,8 +440,51 @@ func TestLoadFromEnvSpeedtestFileListFilteredByCap(t *testing.T) {
 	LoadFromEnv()
 
 	want := []string{"1MB", "10MB", "100MB", "1GB"}
-	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
-		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	if got := SpeedtestFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("SpeedtestFiles() = %v; want %v", got, want)
+	}
+	// The configured list keeps the raw entry: it is the base the filter
+	// is applied to, so LoadFromEnv stays idempotent.
+	if got := Config.SpeedtestFileList; len(got) != 5 {
+		t.Errorf("SpeedtestFileList = %v; want the 5 configured entries", got)
+	}
+}
+
+// TestLoadFromEnvSpeedtestFileListIsIdempotent pins that a second
+// LoadFromEnv call does not inherit the entries the first call dropped:
+// the cap is reset to its default, so the tier that fits again must come
+// back.
+func TestLoadFromEnvSpeedtestFileListIsIdempotent(t *testing.T) {
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	withEnv(t, map[string]string{
+		"SPEEDTEST_FILE_LIST":     "1MB 10MB 100MB 1GB 100GB",
+		"SPEEDTEST_MAX_FILE_SIZE": "512MB",
+	})
+	LoadFromEnv()
+	if got, want := SpeedtestFiles(), []string{"1MB", "10MB", "100MB"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SpeedtestFiles() = %v; want %v", got, want)
+	}
+
+	unsetenv("SPEEDTEST_MAX_FILE_SIZE")
+	LoadFromEnv()
+	if got, want := SpeedtestFiles(), []string{"1MB", "10MB", "100MB", "1GB"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("SpeedtestFiles() = %v after the cap was removed; want %v", got, want)
+	}
+}
+
+// TestSpeedtestFilesFiltersAgainstTheCap pins that the accessor itself
+// enforces the cap: a configuration built in code (not through
+// LoadFromEnv) must not offer a tier the backend would refuse.
+func TestSpeedtestFilesFiltersAgainstTheCap(t *testing.T) {
+	withConfig(t, &ALSConfig{
+		SpeedtestFileList:    []string{"1MB", "100GB", "bogus"},
+		SpeedtestMaxFileSize: 1024 * 1024 * 1024,
+	})
+
+	if got, want := SpeedtestFiles(), []string{"1MB"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("SpeedtestFiles() = %v; want %v", got, want)
 	}
 }
 
@@ -459,8 +502,8 @@ func TestLoadFromEnvSpeedtestFileListFilteredByLoweredCap(t *testing.T) {
 	LoadFromEnv()
 
 	want := []string{"1MB", "10MB", "100MB"}
-	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
-		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	if got := SpeedtestFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("SpeedtestFiles() = %v; want %v", got, want)
 	}
 }
 
@@ -483,8 +526,8 @@ func TestLoadFromEnvSpeedtestFileListDropsEntryAboveSupportedMaximum(t *testing.
 			Config.SpeedtestMaxFileSize, DefaultSpeedtestMaxFileSize, MaxSupportedSpeedtestFileSize)
 	}
 	want := []string{"1GB"}
-	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
-		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	if got := SpeedtestFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("SpeedtestFiles() = %v; want %v", got, want)
 	}
 }
 
@@ -499,8 +542,8 @@ func TestLoadFromEnvSpeedtestFileListDropsInvalidEntry(t *testing.T) {
 	LoadFromEnv()
 
 	want := []string{"1MB", "10MB"}
-	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
-		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	if got := SpeedtestFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("SpeedtestFiles() = %v; want %v", got, want)
 	}
 }
 

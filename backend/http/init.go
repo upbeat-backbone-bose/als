@@ -6,7 +6,9 @@ import (
 	"log"
 	"net/http"
 	"net/http/pprof"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,12 +84,17 @@ func (e *Server) EnablePprof() {
 }
 
 func (e *Server) registerPprof() {
-	// The clamp is a group middleware on purpose: every pprof handler
-	// honours the "seconds" query parameter -- the CPU profile and the
-	// execution trace explicitly, the delta profiles
-	// (/allocs, /block, /heap, ...) implicitly -- and the standard
-	// library applies no upper bound of its own. One middleware covers
-	// every path of the group.
+	// The clamp is a group middleware on purpose: the handlers that read
+	// the "seconds" query parameter -- the CPU profile, the execution
+	// trace and the six delta profiles -- apply no upper bound of their
+	// own, so an anonymous caller could pin a profiler on the host. One
+	// middleware covers every path of the group, including a route added
+	// later.
+	//
+	// Only those handlers read "seconds": Cmdline, Symbol and Index
+	// ignore it. The clamp rewrites the "seconds" parameter alone and
+	// copies the rest of the query byte for byte, so the symbol lookup
+	// (which parses the RAW query string) keeps working.
 	g := e.engine.Group("/debug/pprof", withMaxSeconds())
 	g.GET("/", gin.WrapH(http.HandlerFunc(pprof.Index)))
 	g.GET("/cmdline", gin.WrapH(http.HandlerFunc(pprof.Cmdline)))
@@ -132,18 +139,52 @@ var maxProfileSeconds = 60
 // handler would honour them, so the clamp parses with ParseFloat and
 // recognises both notations. strconv.ErrRange (a literal too large to
 // represent) counts as "too large" as well, so no literal can slip past.
+//
+// The comparison is "not (<= max)" instead of "> max" on purpose: every
+// comparison against NaN is false, so "seconds=NaN" would slip through a
+// "greater than" guard. pprof.Trace parses it with ParseFloat (no error)
+// and keeps it, and the NaN-to-duration conversion that follows is
+// implementation defined -- it must not reach the handler.
 func withMaxSeconds() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v := c.Request.URL.Query().Get("seconds"); v != "" {
 			sec, err := strconv.ParseFloat(v, 64)
-			if (err == nil || errors.Is(err, strconv.ErrRange)) && sec > float64(maxProfileSeconds) {
-				q := c.Request.URL.Query()
-				q.Set("seconds", strconv.Itoa(maxProfileSeconds))
-				c.Request.URL.RawQuery = q.Encode()
+			if (err == nil || errors.Is(err, strconv.ErrRange)) && !(sec <= float64(maxProfileSeconds)) {
+				c.Request.URL.RawQuery = clampSecondsQuery(c.Request.URL.RawQuery, maxProfileSeconds)
 			}
 		}
 		c.Next()
 	}
+}
+
+// clampSecondsQuery replaces every "seconds" parameter in the raw query
+// string with the clamped value and copies every other parameter byte for
+// byte.
+//
+// The query is not re-encoded wholesale (url.Values.Encode) on purpose:
+// pprof.Symbol (GET) parses the RAW query string as a list of program
+// counters, and a blanket re-encode appends "=" to every valueless
+// parameter ("0x4011b0" becomes "0x4011b0="), which breaks the lookup.
+func clampSecondsQuery(rawQuery string, maxSeconds int) string {
+	clamped := strconv.Itoa(maxSeconds)
+	tokens := strings.Split(rawQuery, "&")
+	changed := false
+	for i, token := range tokens {
+		key, _, _ := strings.Cut(token, "=")
+		// The key is percent-decoded because the standard library decodes
+		// it too: "%73econds" is a valid spelling of "seconds" for
+		// r.FormValue, so it has to be clamped as well.
+		decoded, err := url.QueryUnescape(key)
+		if err != nil || decoded != "seconds" {
+			continue
+		}
+		tokens[i] = "seconds=" + clamped
+		changed = true
+	}
+	if !changed {
+		return rawQuery
+	}
+	return strings.Join(tokens, "&")
 }
 
 func (e *Server) GetEngine() *gin.Engine {
