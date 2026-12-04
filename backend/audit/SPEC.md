@@ -141,8 +141,15 @@ session middleware entirely.
 
 A single HTTP response served by the speedtest endpoints (the fake-file
 download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
-`config.MaxSpeedtestFileSize()` (default 1 GiB, overridable with
-`SPEEDTEST_MAX_FILE_SIZE`).
+`config.MaxSpeedtestFileSize()`.
+
+The cap defaults to `DefaultSpeedtestMaxFileSize` (1 GiB, which equals
+`MaxSupportedSpeedtestFileSize`) and `SPEEDTEST_MAX_FILE_SIZE` may only
+**lower** it: a larger value is refused with a WARN and the default is
+kept. The ceiling is deliberate — the `100GB` tier this project used to
+ship is retired, because a single response larger than a gibibyte buys
+nothing measurable while it multiplies the egress one anonymous request
+can pull out of the host.
 
 - The byte cap is **per response**, not per connection: a legitimate
   LibreSpeed measurement opens several parallel XHRs (the upstream worker
@@ -156,12 +163,11 @@ download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
   `min(requested bytes, cap)` — clamping the *chunk count* against the
   cap instead would round the cap down to whole chunks and under-deliver
   (a 1500 KB cap would answer with 1 MiB).
-- The cap has a **supported maximum of 1 GiB** (`config.MaxSupportedSpeedtestFileSize`).
-  A larger `SPEEDTEST_MAX_FILE_SIZE` is refused with a WARN and the
-  previous value is kept: a larger response buys nothing measurable and
-  the LibreSpeed protocol caps the garbage chunks at 1024 MiB anyway, so
-  a cap above 1 GiB could never be honoured by both speedtest endpoints.
-  Consequently the `100GB` tier is never served and never offered.
+- The ceiling is `config.MaxSupportedSpeedtestFileSize` (1 GiB). It also
+  keeps the two endpoints in step: the LibreSpeed protocol caps the garbage
+  chunks at 1024 MiB anyway, so a cap above 1 GiB could never be honoured
+  by `GET /download`. Consequently the `100GB` tier is never served and
+  never offered.
 - `ckSize` is accepted as-is when it is a positive integer and only its
   **upper** bound is clamped to the protocol maximum of 1024 chunks (the
   upstream worker documents its own range as "how much garbage data to

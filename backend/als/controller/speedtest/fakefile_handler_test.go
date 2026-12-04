@@ -228,7 +228,7 @@ func TestHandleFakeFileOverflowSizeIsRefused(t *testing.T) {
 func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	for _, label := range []string{"100gb", "100Gb", "100gB", "1mb"} {
+	for _, label := range []string{"1gb", "1Gb", "1gB", "1mb"} {
 		if _, err := sizeToBytes(label); err == nil {
 			t.Errorf("sizeToBytes(%q) must fail: the unit is case-sensitive", label)
 		}
@@ -236,7 +236,7 @@ func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 
 	prev := config.Config
 	config.Config = &config.ALSConfig{
-		SpeedtestFileList:    []string{"100GB"},
+		SpeedtestFileList:    []string{"1GB"},
 		SpeedtestMaxFileSize: 1024 * 1024 * 1024,
 	}
 	t.Cleanup(func() { config.Config = prev })
@@ -244,7 +244,9 @@ func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 	r := gin.New()
 	r.GET("/file/:filename", HandleFakeFile)
 
-	for _, filename := range []string{"100gb.test", "100Gb.test", "100gB.test"} {
+	// "01GB" parses to the same byte count as "1GB" but is not the label on
+	// the allow list: the match is exact, so a leading zero is refused.
+	for _, filename := range []string{"1gb.test", "1Gb.test", "1gB.test", "01GB.test"} {
 		t.Run(filename, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/file/"+filename, http.NoBody)
 			w := httptest.NewRecorder()

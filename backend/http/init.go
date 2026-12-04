@@ -112,7 +112,10 @@ func (e *Server) registerPprof() {
 // duration while holding a profile snapshot in memory. The pprof group
 // is opt-in, but an operator who flipped the switch for a short incident
 // should not silently publish an unbounded CPU-burn knob to the world.
-const maxProfileSeconds = 60
+//
+// It is a var rather than a const so a test can lower it; production code
+// never assigns to it.
+var maxProfileSeconds = 60
 
 // withMaxSeconds clamps the "seconds" query parameter of every pprof
 // handler to maxProfileSeconds.
@@ -133,7 +136,7 @@ func withMaxSeconds() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v := c.Request.URL.Query().Get("seconds"); v != "" {
 			sec, err := strconv.ParseFloat(v, 64)
-			if (err == nil || errors.Is(err, strconv.ErrRange)) && sec > maxProfileSeconds {
+			if (err == nil || errors.Is(err, strconv.ErrRange)) && sec > float64(maxProfileSeconds) {
 				q := c.Request.URL.Query()
 				q.Set("seconds", strconv.Itoa(maxProfileSeconds))
 				c.Request.URL.RawQuery = q.Encode()
