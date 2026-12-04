@@ -142,6 +142,11 @@ session middleware entirely.
   parameter (`0x4011b0` becomes `0x4011b0=`), which breaks the lookup.
   Only `pprof.Profile`, `pprof.Trace` and the six delta handlers read
   `seconds` at all — `Cmdline`, `Symbol` and `Index` ignore it.
+- The bound MUST be readable while a request is in flight: a test lowers
+  it to keep the suite quick, and a plain variable would race with the
+  middleware's read on the failure path (where the request has not
+  finished yet), so the race detector would report a race instead of the
+  real failure. It is therefore stored in an atomic counter.
 - Importing `net/http/pprof` registers **five** handlers on
   `http.DefaultServeMux` in an `init()` function (`/debug/pprof/`,
   `/cmdline`, `/profile`, `/symbol`, `/trace`) — that happens whether or
@@ -226,6 +231,8 @@ can pull out of the host.
   8. the pprof clamp rewrites the `seconds` parameter alone and leaves
      every other parameter of the raw query byte for byte;
   9. `NaN` is clamped like any other out-of-range duration.
+  10. the fuzz target recomputes the expected byte count from the label,
+      so a parser that multiplies before it checks fails the target.
 
 ## 2. Invariants (must NOT change)
 

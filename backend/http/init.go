@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -110,6 +111,10 @@ func (e *Server) registerPprof() {
 	g.GET("/threadcreate", gin.WrapH(pprof.Handler("threadcreate")))
 }
 
+// defaultMaxProfileSeconds is the production bound of the pprof sampling
+// duration.
+const defaultMaxProfileSeconds = 60
+
 // maxProfileSeconds bounds how long a pprof sampling handler may run.
 //
 // The standard library handlers read the duration straight from the
@@ -120,9 +125,16 @@ func (e *Server) registerPprof() {
 // is opt-in, but an operator who flipped the switch for a short incident
 // should not silently publish an unbounded CPU-burn knob to the world.
 //
-// It is a var rather than a const so a test can lower it; production code
+// It is atomic rather than a plain int so a test can lower it while a
+// request is still in flight: a plain write would race with the
+// middleware's read, and the race detector would report it exactly on the
+// failure path, where the request has not finished yet. Production code
 // never assigns to it.
-var maxProfileSeconds = 60
+var maxProfileSeconds atomic.Int64
+
+func init() {
+	maxProfileSeconds.Store(defaultMaxProfileSeconds)
+}
 
 // withMaxSeconds clamps the "seconds" query parameter of every pprof
 // handler to maxProfileSeconds.
@@ -149,8 +161,9 @@ func withMaxSeconds() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v := c.Request.URL.Query().Get("seconds"); v != "" {
 			sec, err := strconv.ParseFloat(v, 64)
-			if (err == nil || errors.Is(err, strconv.ErrRange)) && !(sec <= float64(maxProfileSeconds)) {
-				c.Request.URL.RawQuery = clampSecondsQuery(c.Request.URL.RawQuery, maxProfileSeconds)
+			limit := maxProfileSeconds.Load()
+			if (err == nil || errors.Is(err, strconv.ErrRange)) && !(sec <= float64(limit)) {
+				c.Request.URL.RawQuery = clampSecondsQuery(c.Request.URL.RawQuery, int(limit))
 			}
 		}
 		c.Next()

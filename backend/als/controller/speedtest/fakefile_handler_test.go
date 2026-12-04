@@ -221,10 +221,18 @@ func TestHandleFakeFileOverflowSizeIsRefused(t *testing.T) {
 // case-sensitive: "100gb" is not a valid label, so no such file is ever
 // served.
 //
-// The filename pattern and the allow list reject the lower-case spelling
-// as well, so the parser is asserted directly here -- that is the
-// property the frontend relies on when it turns the configured labels
-// into the size picker.
+// Two layers refuse a case variant, and the test pins both:
+//
+//   - the parser: "1gb" is not a size label at all, so sizeToBytes (and
+//     therefore config.ParseSize) rejects it;
+//   - the request path: the filename pattern and the allow list reject it
+//     before the parser is even reached, which is the property the
+//     frontend relies on when it turns the configured labels into the
+//     size picker.
+//
+// The body assertion pins which layer refused: a case variant never
+// reaches the parser, so the response is the "not found" body and not the
+// "Invalid file size" one.
 func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -253,6 +261,10 @@ func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
 			r.ServeHTTP(w, req)
 			if w.Code != http.StatusNotFound {
 				t.Errorf("filename=%q: status = %d; want 404", filename, w.Code)
+			}
+			if body := w.Body.String(); body != "404 file not found" {
+				t.Errorf("filename=%q: body = %q; want %q (the filename pattern and the allow list refuse it before the parser)",
+					filename, body, "404 file not found")
 			}
 		})
 	}
