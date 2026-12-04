@@ -12,30 +12,23 @@ import (
 	"github.com/samlm0/als/v2/config"
 )
 
-// TestMaxDownloadChunksForResponse pins the per-response chunk budget:
-// the LibreSpeed protocol maximum (ckSize = 1024 MB) survives under the
-// default cap, and a smaller cap wins over it.
-func TestMaxDownloadChunksForResponse(t *testing.T) {
+// TestHandleDownloadNeverExceedsCap pins the exactness of the cap: even
+// when the cap is smaller than a single chunk, the response body must not
+// exceed it, and when the cap falls between two chunks the response
+// delivers exactly the cap instead of being rounded down to whole chunks.
+func TestHandleDownloadNeverExceedsCap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
 	tests := []struct {
-		name string
-		cap  int64
-		want int
+		name   string
+		cap    int64
+		ckSize string
+		want   int64
 	}{
-		{
-			name: "default cap keeps the protocol maximum",
-			cap:  config.DefaultSpeedtestMaxFileSize,
-			want: 1024,
-		},
-		{
-			name: "cap below the protocol maximum wins",
-			cap:  10 * 1024 * 1024,
-			want: 10,
-		},
-		{
-			name: "tiny cap still allows one chunk",
-			cap:  1024,
-			want: 1,
-		},
+		{name: "cap below one chunk", cap: 1024, ckSize: "1024", want: 1024},
+		{name: "cap of 512 KB", cap: 512 * 1024, ckSize: "1024", want: 512 * 1024},
+		{name: "cap of exactly one chunk", cap: 1024 * 1024, ckSize: "1024", want: 1024 * 1024},
+		{name: "cap between chunks", cap: 1500 * 1024, ckSize: "1024", want: 1500 * 1024},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -43,24 +36,53 @@ func TestMaxDownloadChunksForResponse(t *testing.T) {
 			config.Config = &config.ALSConfig{SpeedtestMaxFileSize: tt.cap}
 			t.Cleanup(func() { config.Config = prev })
 
-			if got := maxDownloadChunksForResponse(); got != tt.want {
-				t.Errorf("maxDownloadChunksForResponse() = %d; want %d", got, tt.want)
+			r := gin.New()
+			r.GET("/download", HandleDownload)
+
+			req := httptest.NewRequest(http.MethodGet, "/download?ckSize="+tt.ckSize, http.NoBody)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d; want 200", w.Code)
+			}
+			if int64(w.Body.Len()) > tt.cap {
+				t.Errorf("body length = %d; must not exceed the cap of %d", w.Body.Len(), tt.cap)
+			}
+			if int64(w.Body.Len()) != tt.want {
+				t.Errorf("body length = %d; want %d", w.Body.Len(), tt.want)
 			}
 		})
 	}
 }
 
-// TestMaxDownloadChunksCoversWorkerDefault makes sure the upstream
-// LibreSpeed worker's default request (garbagePhp_chunkSize = 100) is
-// never clamped by the default cap -- a legitimate measurement must not
-// lose bytes.
-func TestMaxDownloadChunksCoversWorkerDefault(t *testing.T) {
-	prev := config.Config
-	config.Config = &config.ALSConfig{SpeedtestMaxFileSize: config.DefaultSpeedtestMaxFileSize}
-	t.Cleanup(func() { config.Config = prev })
-
-	if got := maxDownloadChunksForResponse(); got < 100 {
-		t.Errorf("maxDownloadChunksForResponse() = %d; must cover the worker's default chunk size of 100", got)
+// TestDownloadChunkCount pins how the LibreSpeed "ckSize" parameter is
+// turned into a chunk count: the upstream worker asks for a number of
+// megabytes ("4-1024"), a missing or malformed value falls back to the
+// default of 4 chunks, and a value above the protocol maximum is clamped
+// -- never rejected, so the worker stays compatible.
+func TestDownloadChunkCount(t *testing.T) {
+	tests := []struct {
+		name   string
+		ckSize string
+		want   int
+	}{
+		{name: "absent falls back to the default", ckSize: "", want: 4},
+		{name: "not a number falls back to the default", ckSize: "abc", want: 4},
+		{name: "zero falls back to the default", ckSize: "0", want: 4},
+		{name: "negative falls back to the default", ckSize: "-5", want: 4},
+		{name: "out of int range falls back to the default", ckSize: "999999999999999999999", want: 4},
+		{name: "the worker default is honoured", ckSize: "100", want: 100},
+		{name: "the protocol maximum is honoured", ckSize: "1024", want: 1024},
+		{name: "above the protocol maximum is clamped", ckSize: "2000", want: 1024},
+		{name: "far above the protocol maximum is clamped", ckSize: "99999", want: 1024},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := downloadChunkCount(tt.ckSize); got != tt.want {
+				t.Errorf("downloadChunkCount(%q) = %d; want %d", tt.ckSize, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -85,49 +107,6 @@ func TestHandleDownloadClampsToCap(t *testing.T) {
 	}
 	if w.Body.Len() != 10*1024*1024 {
 		t.Errorf("body length = %d; want %d (10 chunks of 1 MiB)", w.Body.Len(), 10*1024*1024)
-	}
-}
-
-// TestHandleDownloadNeverExceedsCap pins the exactness of the cap: even
-// when the cap is smaller than a single chunk, the response body must not
-// exceed it. The chunk count is rounded up to at least one chunk, so
-// clamping only the count would overshoot by a whole chunk.
-func TestHandleDownloadNeverExceedsCap(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	tests := []struct {
-		name   string
-		cap    int64
-		ckSize string
-	}{
-		{name: "cap below one chunk", cap: 1024, ckSize: "1024"},
-		{name: "cap of 512 KB", cap: 512 * 1024, ckSize: "1024"},
-		{name: "cap of exactly one chunk", cap: 1024 * 1024, ckSize: "1024"},
-		{name: "cap between chunks", cap: 1500 * 1024, ckSize: "1024"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			prev := config.Config
-			config.Config = &config.ALSConfig{SpeedtestMaxFileSize: tt.cap}
-			t.Cleanup(func() { config.Config = prev })
-
-			r := gin.New()
-			r.GET("/download", HandleDownload)
-
-			req := httptest.NewRequest(http.MethodGet, "/download?ckSize="+tt.ckSize, http.NoBody)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
-
-			if w.Code != http.StatusOK {
-				t.Fatalf("status = %d; want 200", w.Code)
-			}
-			if int64(w.Body.Len()) > tt.cap {
-				t.Errorf("body length = %d; must not exceed the cap of %d", w.Body.Len(), tt.cap)
-			}
-			if int64(w.Body.Len()) == 0 {
-				t.Error("body must not be empty")
-			}
-		})
 	}
 }
 
@@ -429,17 +408,20 @@ func TestHandleUploadConsumesBody(t *testing.T) {
 	}
 }
 
+// TestHandleDownloadCkSizeCappedAt1024 checks that an oversized ckSize is
+// served instead of rejected. The resulting chunk count is asserted by
+// TestDownloadChunkCount -- materialising a full 1 GiB response here
+// would buy nothing, so this test only checks that the stream starts.
 func TestHandleDownloadCkSizeCappedAt1024(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
-		name     string
-		ckSize   string
-		wantBody int
+		name   string
+		ckSize string
 	}{
-		{"above cap 2000", "2000", 1024 * 1048576},
-		{"above cap 9999", "9999", 1024 * 1048576},
-		{"exactly at cap", "1024", 1024 * 1048576},
+		{"above cap 2000", "2000"},
+		{"above cap 9999", "9999"},
+		{"exactly at cap", "1024"},
 	}
 
 	for _, tt := range tests {

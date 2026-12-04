@@ -370,6 +370,62 @@ func TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault(t *testing.T) {
 	}
 }
 
+// TestLoadFromEnvSpeedtestMaxFileSizeAboveSupportedMaximumIsRejected
+// pins the supported ceiling: a cap above 1 GiB is refused, so the
+// per-response limit can never exceed what the LibreSpeed protocol and
+// the default file list can deliver.
+func TestLoadFromEnvSpeedtestMaxFileSizeAboveSupportedMaximumIsRejected(t *testing.T) {
+	withEnv(t, map[string]string{"SPEEDTEST_MAX_FILE_SIZE": "4GB"})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	if Config.SpeedtestMaxFileSize != DefaultSpeedtestMaxFileSize {
+		t.Errorf("SpeedtestMaxFileSize = %d; want the default %d (the supported maximum is %d)",
+			Config.SpeedtestMaxFileSize, DefaultSpeedtestMaxFileSize, MaxSupportedSpeedtestFileSize)
+	}
+}
+
+// TestLoadFromEnvSpeedtestMaxFileSizeResetsBetweenCalls pins that
+// LoadFromEnv is idempotent: a call that follows an earlier call with
+// SPEEDTEST_MAX_FILE_SIZE set must not inherit that value when the
+// variable is gone.
+func TestLoadFromEnvSpeedtestMaxFileSizeResetsBetweenCalls(t *testing.T) {
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	withEnv(t, map[string]string{"SPEEDTEST_MAX_FILE_SIZE": "512MB"})
+	LoadFromEnv()
+	if Config.SpeedtestMaxFileSize != 512*1024*1024 {
+		t.Fatalf("SpeedtestMaxFileSize = %d; want %d", Config.SpeedtestMaxFileSize, 512*1024*1024)
+	}
+
+	unsetenv("SPEEDTEST_MAX_FILE_SIZE")
+	LoadFromEnv()
+	if Config.SpeedtestMaxFileSize != DefaultSpeedtestMaxFileSize {
+		t.Errorf("SpeedtestMaxFileSize = %d after the variable was removed; want the default %d",
+			Config.SpeedtestMaxFileSize, DefaultSpeedtestMaxFileSize)
+	}
+}
+
+// TestFilterSpeedtestFilesUsesEffectiveCap pins that the list filter and
+// the request handlers agree on the effective cap: the filter drops
+// everything above the accessor value, so a config whose raw field was
+// left unset does not lose its whole list.
+func TestFilterSpeedtestFilesUsesEffectiveCap(t *testing.T) {
+	withConfig(t, &ALSConfig{
+		SpeedtestFileList:    []string{"1MB", "1GB"},
+		SpeedtestMaxFileSize: 0,
+	})
+
+	got := filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
+	want := []string{"1MB", "1GB"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("filterSpeedtestFiles = %v; want %v", got, want)
+	}
+}
+
 // TestLoadFromEnvSpeedtestFileListFilteredByCap covers the list filter:
 // sizes larger than the cap are dropped so the frontend never offers a
 // file the backend would refuse.
@@ -389,10 +445,30 @@ func TestLoadFromEnvSpeedtestFileListFilteredByCap(t *testing.T) {
 	}
 }
 
-// TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised proves the filter does
-// not defeat an explicit operator request: raising the cap keeps the
-// large sizes.
-func TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised(t *testing.T) {
+// TestLoadFromEnvSpeedtestFileListFilteredByLoweredCap proves the filter
+// follows the cap in both directions: a cap below the supported maximum
+// keeps only the tiers that fit.
+func TestLoadFromEnvSpeedtestFileListFilteredByLoweredCap(t *testing.T) {
+	withEnv(t, map[string]string{
+		"SPEEDTEST_FILE_LIST":     "1MB 10MB 100MB 1GB 100GB",
+		"SPEEDTEST_MAX_FILE_SIZE": "512MB",
+	})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	want := []string{"1MB", "10MB", "100MB"}
+	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
+		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	}
+}
+
+// TestLoadFromEnvSpeedtestFileListDropsEntryAboveSupportedMaximum pins
+// the supported ceiling end to end: 100GB is above the maximum cap of
+// 1GB, so it is never served and never offered to the frontend -- even
+// when the operator asks for it explicitly.
+func TestLoadFromEnvSpeedtestFileListDropsEntryAboveSupportedMaximum(t *testing.T) {
 	withEnv(t, map[string]string{
 		"SPEEDTEST_FILE_LIST":     "1GB 100GB",
 		"SPEEDTEST_MAX_FILE_SIZE": "100GB",
@@ -402,7 +478,11 @@ func TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised(t *testing.T) {
 
 	LoadFromEnv()
 
-	want := []string{"1GB", "100GB"}
+	if Config.SpeedtestMaxFileSize != DefaultSpeedtestMaxFileSize {
+		t.Errorf("SpeedtestMaxFileSize = %d; want the default %d (100GB is above the supported maximum %d)",
+			Config.SpeedtestMaxFileSize, DefaultSpeedtestMaxFileSize, MaxSupportedSpeedtestFileSize)
+	}
+	want := []string{"1GB"}
 	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
 		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
 	}
