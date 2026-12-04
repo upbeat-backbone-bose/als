@@ -88,6 +88,49 @@ func TestHandleDownloadClampsToCap(t *testing.T) {
 	}
 }
 
+// TestHandleDownloadNeverExceedsCap pins the exactness of the cap: even
+// when the cap is smaller than a single chunk, the response body must not
+// exceed it. The chunk count is rounded up to at least one chunk, so
+// clamping only the count would overshoot by a whole chunk.
+func TestHandleDownloadNeverExceedsCap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name   string
+		cap    int64
+		ckSize string
+	}{
+		{name: "cap below one chunk", cap: 1024, ckSize: "1024"},
+		{name: "cap of 512 KB", cap: 512 * 1024, ckSize: "1024"},
+		{name: "cap of exactly one chunk", cap: 1024 * 1024, ckSize: "1024"},
+		{name: "cap between chunks", cap: 1500 * 1024, ckSize: "1024"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prev := config.Config
+			config.Config = &config.ALSConfig{SpeedtestMaxFileSize: tt.cap}
+			t.Cleanup(func() { config.Config = prev })
+
+			r := gin.New()
+			r.GET("/download", HandleDownload)
+
+			req := httptest.NewRequest(http.MethodGet, "/download?ckSize="+tt.ckSize, http.NoBody)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d; want 200", w.Code)
+			}
+			if int64(w.Body.Len()) > tt.cap {
+				t.Errorf("body length = %d; must not exceed the cap of %d", w.Body.Len(), tt.cap)
+			}
+			if int64(w.Body.Len()) == 0 {
+				t.Error("body must not be empty")
+			}
+		})
+	}
+}
+
 func TestHandleDownload(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

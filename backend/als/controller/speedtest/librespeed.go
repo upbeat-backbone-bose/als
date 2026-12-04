@@ -50,16 +50,31 @@ func HandleDownload(c *gin.Context) {
 		}
 	}
 
-	data := make([]byte, 1048576)
+	// The byte total is clamped separately from the chunk count. The
+	// chunk count is rounded up to at least one chunk (an empty response
+	// would make the throughput measurement meaningless), so a cap smaller
+	// than one chunk would be overshot by that single chunk. Clamping the
+	// total keeps "a response never exceeds the cap" exact.
+	total := int64(chunks) * downloadChunkSize
+	if limit := config.MaxSpeedtestFileSize(); total > limit {
+		total = limit
+	}
+
+	data := make([]byte, downloadChunkSize)
 	if _, err := rand.Read(data); err != nil {
 		c.Status(http.StatusInternalServerError)
 		return
 	}
 
-	for i := 0; i < chunks; i++ {
-		if _, err := c.Writer.Write(data); err != nil {
+	for total > 0 {
+		n := int64(len(data))
+		if total < n {
+			n = total
+		}
+		if _, err := c.Writer.Write(data[:n]); err != nil {
 			return
 		}
+		total -= n
 	}
 }
 

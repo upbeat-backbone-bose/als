@@ -124,6 +124,11 @@ download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
   LibreSpeed measurement opens several parallel XHRs (the upstream worker
   defaults to 6 download streams and 3 upload streams) and each of them
   stays within the cap. No concurrency budget is involved.
+- The cap MUST hold exactly, including when it is smaller than a single
+  chunk. The chunk count is rounded up to at least one chunk (an empty
+  response would make the throughput measurement meaningless), so clamping
+  the chunk count alone would overshoot the cap by a whole chunk. The byte
+  total is clamped separately.
 - `ckSize` keeps its protocol range (the upstream worker documents it as
   "how much garbage data to generate in megabytes (4-1024)"). An oversized
   `ckSize` is **clamped**, never rejected, so the worker stays compatible.
@@ -141,7 +146,9 @@ download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
      `Content-Length`;
   3. `maxDownloadChunksForResponse` returns the protocol maximum under the
      default cap and the cap-derived value under a smaller cap;
-  4. an oversized `ckSize` is clamped to the cap, not rejected.
+  4. an oversized `ckSize` is clamped to the cap, not rejected;
+  5. the download body never exceeds the cap, including caps below one
+     chunk.
 
 ## 2. Invariants (must NOT change)
 
@@ -219,4 +226,4 @@ will be Tier 3 with property-based tests on the WebSocket handshake.
 | B5 (size parser is overflow safe) | `backend/config/size_test.go` | `TestParseSize`, `FuzzParseSize` |
 | B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestFilterSpeedtestFiles`, `TestMaxSpeedtestFileSizeFallbacks` |
 | B5 (fake-file cap) | `backend/als/controller/speedtest/fakefile_handler_test.go` | `TestHandleFakeFileExceedingCapIsRefused`, `TestHandleFakeFileOverflowSizeIsRefused`, `TestHandleFakeFileCaseVariantIsRefused` |
-| B5 (LibreSpeed clamp) | `backend/als/controller/speedtest/librespeed_test.go` | `TestMaxDownloadChunksForResponse`, `TestMaxDownloadChunksCoversWorkerDefault`, `TestHandleDownloadClampsToCap` |
+| B5 (LibreSpeed clamp) | `backend/als/controller/speedtest/librespeed_test.go` | `TestMaxDownloadChunksForResponse`, `TestMaxDownloadChunksCoversWorkerDefault`, `TestHandleDownloadClampsToCap`, `TestHandleDownloadNeverExceedsCap` |
