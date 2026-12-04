@@ -51,6 +51,9 @@ type ALSConfig struct {
     FeatureMTR             bool `json:"feature_mtr"`
     FeatureTraceroute      bool `json:"feature_traceroute"`
     FeatureIfaceTraffic    bool `json:"feature_iface_traffic"`
+
+    // pprof 调试端点开关（内部字段，不下发给前端）
+    FeaturePprof bool `json:"-"`
 }
 ```
 
@@ -152,6 +155,9 @@ func GetDefaultConfig() *ALSConfig {
         FeatureMTR:             true,
         FeatureTraceroute:      true,
         FeatureIfaceTraffic:    true,
+
+        // pprof 调试端点默认关闭，需 ENABLE_PPROF=true 显式开启
+        FeaturePprof: false,
     }
 
     return defaultConfig
@@ -163,6 +169,7 @@ func GetDefaultConfig() *ALSConfig {
 - 默认端口 80
 - 所有功能默认启用
 - 测速文件大小列表
+- pprof 调试端点默认**不注册**（fail-closed）
 
 ## 4. 环境变量加载
 
@@ -252,6 +259,7 @@ func LoadFromEnv() {
 | `SPONSOR_MESSAGE` | string | "" | 赞助商消息 |
 | `DISPLAY_TRAFFIC` | bool | true | 网卡流量显示开关 |
 | `ENABLE_SPEEDTEST` | bool | true | LibreSpeed 开关 |
+| `ENABLE_PPROF` | bool | false | pprof 调试端点开关（`/debug/pprof/*`，默认不注册；开启后会泄露构建路径与依赖版本，且 `profile?seconds=N` 可被用于 CPU 消耗） |
 | `UTILITIES_SPEEDTESTDOTNET` | bool | true | Speedtest.net 开关 |
 | `UTILITIES_PING` | bool | true | Ping 功能开关 |
 | `UTILITIES_FAKESHELL` | bool | true | Shell 功能开关 |

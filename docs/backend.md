@@ -234,15 +234,19 @@ func SetupHttpRoute(e *gin.Engine) {
 │       ├── /file/:filename
 │       ├── /download
 │       └── /upload
-└── /debug/pprof                  # Go pprof 调试端点（无鉴权）
+└── /debug/pprof                  # Go pprof 调试端点（默认不注册）
     ├── /  ├── /cmdline  ├── /profile  ├── /symbol
     ├── /trace  ├── /allocs  ├── /block  ├── /goroutine
     └── /heap  ├── /mutex  ├── /threadcreate
 ```
 
-> `/debug/pprof/*` 由 `backend/http/init.go:61` 的 `registerPprof()` **无条件注册**（未按环境关闭），共 13 个端点：
+> `/debug/pprof/*` 由 `backend/http/init.go` 的 `registerPprof()` 注册，但**默认不注册**。
+> `CreateServer()` 不挂载这组路由；只有 `ENABLE_PPROF=true`（`config.FeaturePprof`）时，
+> `backend/als/als.go` 才调用 `(*Server).EnablePprof()` 开启，并在启动日志里打印一行提示。
+> 开启后共 11 个路径 / 12 个 handler：
 > `GET /debug/pprof/`、`/cmdline`、`/profile`、`/symbol`、`/trace`、`/allocs`、`/block`、`/goroutine`、`/heap`、`/mutex`、`/threadcreate`，以及 `POST /debug/pprof/symbol`。
-> **该组不经过 Session 鉴权中间件**，对外暴露前请自行评估风险。
+> **该组不经过 Session 鉴权中间件**，会泄露构建路径与依赖版本，
+> 且 `/debug/pprof/profile?seconds=N` 的 `N` 由请求方控制 —— 仅在排障期间临时开启。
 
 ### 3.3 中间件模块
 
@@ -690,8 +694,14 @@ func CreateServer() *Server {
         engine: gin.Default(),
         listen: ":8080",
     }
-    e.registerPprof()
     return e
+}
+
+// EnablePprof 显式开启 /debug/pprof/* 调试端点（默认不注册）
+func (e *Server) EnablePprof() {
+    e.pprofOnce.Do(func() {
+        e.registerPprof()
+    })
 }
 
 func (e *Server) Start() error {
@@ -722,7 +732,7 @@ func (e *Server) Shutdown(ctx context.Context) error {
 - 设置 Gin 为 Release 模式
 - 创建默认引擎（包含 Logger、Recovery 中间件）
 - 设置监听地址
-- 注册 `/debug/pprof/*` 调试端点（`registerPprof()`，无鉴权）
+- **默认不注册** `/debug/pprof/*` 调试端点；需显式调用 `EnablePprof()`（由 `ENABLE_PPROF=true` 驱动）
 - `Start()` 构造独立 `*http.Server`（带超时）并监听；重复启动返回 `server already started`
 - `Shutdown(ctx)` 按传入上下文优雅关闭
 

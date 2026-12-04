@@ -25,6 +25,7 @@ func LoadFromEnv() {
 	envVarsBool := map[string]*bool{
 		"DISPLAY_TRAFFIC":           &Config.FeatureIfaceTraffic,
 		"ENABLE_SPEEDTEST":          &Config.FeatureLibrespeed,
+		"ENABLE_PPROF":              &Config.FeaturePprof,
 		"UTILITIES_SPEEDTESTDOTNET": &Config.FeatureSpeedtestDotNet,
 		"UTILITIES_PING":            &Config.FeaturePing,
 		"UTILITIES_FAKESHELL":       &Config.FeatureShell,
