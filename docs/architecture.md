@@ -250,8 +250,11 @@ backend/
 > `CreateServer()` 不挂载这组路由，只有 `config.FeaturePprof` 为真（即 `ENABLE_PPROF=true`）时
 > `als.Init()` 才调用 `(*Server).EnablePprof()` 显式开启。
 > 开启后该组**不经过 Session 鉴权中间件**，会泄露构建路径与依赖版本，
-> 且 `/debug/pprof/profile?seconds=N` 的 `N` 由请求方控制（可让匿名访客把 CPU 采样器钉在主机上）——
+> 且 `seconds` 参数由请求方控制（可让匿名访客把 CPU 采样器钉在主机上）——
 > 因此只在排障期间临时开启，用完即关。
+> 采样时长已有上界：整组路由的 `seconds` 参数统一被钳制到 **60 秒**
+> （`/profile`、`/trace` 以及 `/allocs`、`/block`、`/heap` 等增量档位；
+> 标准库 handler 自身不设上界，浮点写法如 `?seconds=1e9` 也被一并拦下）。
 
 ### 4.2 WebSocket
 
@@ -274,10 +277,11 @@ backend/
 | `PUBLIC_IPV4` | string | (自动获取) | 公网 IPv4 |
 | `PUBLIC_IPV6` | string | (自动获取) | 公网 IPv6 |
 | `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件列表 |
-| `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应字节上限 |
+| `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应字节上限（最大 1GB） |
 | `SPONSOR_MESSAGE` | string | "" | 赞助商信息 |
 | `DISPLAY_TRAFFIC` | bool | true | 流量显示开关 |
 | `ENABLE_SPEEDTEST` | bool | true | LibreSpeed 开关 |
+| `ENABLE_PPROF` | bool | false | pprof 调试端点开关（默认不注册） |
 | `UTILITIES_PING` | bool | true | Ping 开关 |
 | `UTILITIES_FAKESHELL` | bool | true | Shell 开关 |
 | `UTILITIES_IPERF3` | bool | true | iPerf3 开关 |
