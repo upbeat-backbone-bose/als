@@ -252,9 +252,9 @@ backend/
 > 开启后该组**不经过 Session 鉴权中间件**，会泄露构建路径与依赖版本，
 > 且 `seconds` 参数由请求方控制（可让匿名访客把 CPU 采样器钉在主机上）——
 > 因此只在排障期间临时开启，用完即关。
-> 采样时长已有上界：整组路由的 `seconds` 参数统一被钳制到 **60 秒**
-> （`/profile`、`/trace` 以及 `/allocs`、`/block`、`/heap` 等增量档位；
-> 标准库 handler 自身不设上界，浮点写法如 `?seconds=1e9` 也被一并拦下）。
+> 采样时长已有上界：读取 `seconds` 的路由（`/profile`、`/trace` 以及 `/allocs`、`/block`、
+> `/heap`、`/mutex`、`/goroutine`、`/threadcreate` 等增量档位）的 `seconds` 参数统一被钳制到 **60 秒**
+> （标准库 handler 自身不设上界，浮点写法如 `?seconds=1e9`、`?seconds=NaN` 也被一并拦下）。
 
 ### 4.2 WebSocket
 

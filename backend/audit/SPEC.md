@@ -129,10 +129,26 @@ session middleware entirely.
   through untouched and the tracer is pinned for years. The clamp parses
   with `strconv.ParseFloat` and treats `strconv.ErrRange` as "too large",
   so no literal can slip past.
-- Importing `net/http/pprof` registers its handlers on
-  `http.DefaultServeMux` in an `init()` function — that happens whether or
+- The clamp MUST also reject `NaN`: `strconv.ParseFloat` accepts `"NaN"`
+  with a **nil** error and every comparison against NaN is false, so a
+  "greater than" guard would let `?seconds=NaN` through. `pprof.Trace`
+  keeps the NaN and the NaN-to-duration conversion that follows is
+  implementation defined. The clamp therefore compares `not (<= max)`, so
+  NaN (and `+Inf`) are clamped while a negative value is left alone.
+- The clamp MUST rewrite the `seconds` parameter alone and copy every
+  other parameter of the raw query byte for byte: `pprof.Symbol` (GET)
+  parses the **raw** query string as a list of program counters, and a
+  blanket re-encode (`url.Values.Encode`) appends `=` to every valueless
+  parameter (`0x4011b0` becomes `0x4011b0=`), which breaks the lookup.
+  Only `pprof.Profile`, `pprof.Trace` and the six delta handlers read
+  `seconds` at all — `Cmdline`, `Symbol` and `Index` ignore it.
+- Importing `net/http/pprof` registers **five** handlers on
+  `http.DefaultServeMux` in an `init()` function (`/debug/pprof/`,
+  `/cmdline`, `/profile`, `/symbol`, `/trace`) — that happens whether or
   not `EnablePprof()` was called, so the gate alone does not remove the
-  handlers from the binary. The HTTP server MUST therefore never route to
+  handlers from the binary. The delta profiles are NOT on the default mux
+  (they are served through `pprof.Handler(name)`), but the mitigation is
+  the same: the HTTP server MUST therefore never route to
   `http.DefaultServeMux`; a regression test asserts the server's `Handler`
   is not the default mux, so a future refactor that introduces such a
   fallback fails loudly instead of silently re-exposing pprof.
@@ -178,9 +194,19 @@ can pull out of the host.
   happens **before** the multiplication. Multiplying first and validating
   afterwards is not safe — `16777217TB` wraps to exactly 1 TiB, a positive
   number that would pass a `> 0` sanity check.
-- The configured file list is filtered against the cap when the
-  configuration is loaded, so the size picker shipped to the client
-  (`speedtest_files`) never offers a size the backend would refuse.
+- The **configured** file list is kept as the operator wrote it; the
+  **effective** list (`config.SpeedtestFiles()`) is the configured list
+  minus every entry that is invalid or above the cap. The effective list
+  is what the size picker shipped to the client (`speedtest_files`) is
+  built from, so the client never offers a size the backend would refuse,
+  and the fake-file handler enforces the cap itself — at the point where
+  the bytes are produced. Keeping the configured list untouched is what
+  makes `LoadFromEnv` idempotent: a call that follows an earlier call with
+  a lowered cap must not inherit the entries that call dropped.
+- A dropped entry MUST be reported with a remedy the operator can
+  actually follow: an entry above the supported maximum can never be kept
+  (the cap itself is capped), so the warning says so instead of advising
+  a raise that would be refused.
 - Regression tests:
   1. `config.ParseSize` rejects every overflowing input, including
      `16777217TB`;
@@ -195,6 +221,11 @@ can pull out of the host.
      chunks;
   6. a `SPEEDTEST_MAX_FILE_SIZE` above the supported maximum is refused
      and the default is kept.
+  7. the effective list is filtered against the cap, and a second
+     `LoadFromEnv` call restores the entries the first call dropped;
+  8. the pprof clamp rewrites the `seconds` parameter alone and leaves
+     every other parameter of the raw query byte for byte;
+  9. `NaN` is clamped like any other out-of-range duration.
 
 ## 2. Invariants (must NOT change)
 
@@ -269,9 +300,9 @@ will be Tier 3 with property-based tests on the WebSocket handshake.
 | B3 (GetContext goroutine terminates) | `backend/als/client/client_test.go` | `TestGetContextTerminatesOnParentCancel`, `TestGetContextTerminatesOnRequestCancel` |
 | B4 (pprof opt-in) | `backend/http/init_test.go` | `TestPprofNotRegisteredByDefault`, `TestPprofRegisteredWhenEnabled`, `TestEnablePprofIsIdempotent` |
 | B4 (pprof env switch) | `backend/config/config_test.go` | `TestLoadFromEnvPprofIsOffByDefault`, `TestLoadFromEnvPprofOptIn` |
-| B4 (sampling bound) | `backend/http/init_test.go` | `TestWithMaxSecondsClampsTheQuery`, `TestPprofDeltaProfileRoutesAreClamped` |
+| B4 (sampling bound) | `backend/http/init_test.go` | `TestWithMaxSecondsClampsTheQuery`, `TestPprofDeltaProfileRoutesAreClamped`, `TestWithMaxSecondsKeepsTheRawQuery`, `TestClampSecondsQueryClampsEverySpelling` |
 | B4 (no DefaultServeMux fallback) | `backend/http/init_test.go` | `TestServerNeverUsesDefaultServeMux` |
 | B5 (size parser is overflow safe) | `backend/config/size_test.go` | `TestParseSize`, `FuzzParseSize` |
-| B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestMaxFileSizeAboveSupportedMaximumIsRejected`, `TestLoadFromEnvSpeedtestMaxFileSizeResetsBetweenCalls`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListFilteredByLoweredCap`, `TestLoadFromEnvSpeedtestFileListDropsEntryAboveSupportedMaximum`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestFilterSpeedtestFiles`, `TestFilterSpeedtestFilesUsesEffectiveCap`, `TestMaxSpeedtestFileSizeFallbacks` |
+| B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestMaxFileSizeAboveSupportedMaximumIsRejected`, `TestLoadFromEnvSpeedtestMaxFileSizeResetsBetweenCalls`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListFilteredByLoweredCap`, `TestLoadFromEnvSpeedtestFileListDropsEntryAboveSupportedMaximum`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestLoadFromEnvSpeedtestFileListIsIdempotent`, `TestSpeedtestFilesFiltersAgainstTheCap`, `TestFilterSpeedtestFiles`, `TestFilterSpeedtestFilesUsesEffectiveCap`, `TestMaxSpeedtestFileSizeFallbacks` |
 | B5 (fake-file cap) | `backend/als/controller/speedtest/fakefile_handler_test.go` | `TestHandleFakeFileExceedingCapIsRefused`, `TestHandleFakeFileOverflowSizeIsRefused`, `TestHandleFakeFileCaseVariantIsRefused` |
 | B5 (LibreSpeed clamp) | `backend/als/controller/speedtest/librespeed_test.go` | `TestDownloadChunkCount`, `TestHandleDownloadClampsToCap`, `TestHandleDownloadNeverExceedsCap`, `TestHandleDownloadCkSizeCappedAt1024` |

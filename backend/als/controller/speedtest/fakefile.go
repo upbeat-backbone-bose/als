@@ -45,7 +45,7 @@ func HandleFakeFile(c *gin.Context) {
 	}
 
 	filename = filename[0 : len(filename)-5]
-	if !contains(config.SpeedtestFiles(), filename) {
+	if !contains(config.ConfiguredSpeedtestFiles(), filename) {
 		c.String(404, "404 file not found")
 		return
 	}
@@ -55,9 +55,11 @@ func HandleFakeFile(c *gin.Context) {
 		c.String(404, "Invalid file size")
 		return
 	}
-	// Defence in depth: the allow list is already filtered against the cap
-	// when the configuration is loaded, but the cap is the real limit and
-	// must hold even if the list was replaced afterwards.
+	// The cap is the limit that decides what is servable, and it is
+	// enforced here -- where the bytes are produced -- so it holds even if
+	// the configured list is replaced at runtime. The client is offered
+	// the effective list (config.SpeedtestFiles()), so a tier the cap
+	// refuses is not offered in the first place.
 	if size > config.MaxSpeedtestFileSize() {
 		c.String(404, "404 file not found")
 		return

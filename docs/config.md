@@ -278,7 +278,7 @@ func LoadFromEnv() {
 | `LOCATION` | string | (自动获取) | 服务器位置描述 |
 | `PUBLIC_IPV4` | string | (自动获取) | 公网 IPv4 地址 |
 | `PUBLIC_IPV6` | string | (自动获取) | 公网 IPv6 地址 |
-| `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件大小列表（超过 `SPEEDTEST_MAX_FILE_SIZE` 的档位会被剔除并记 WARN） |
+| `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件大小列表（无法解析或超过 `SPEEDTEST_MAX_FILE_SIZE` 的档位会被剔除并记 WARN；被剔除的档位不会下发给前端，也不会被服务） |
 | `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应的字节上限（伪文件下载与 LibreSpeed 分块都受此约束；格式同 `SPEEDTEST_FILE_LIST`，如 `512MB`）；**最大 1GB**，超过该值的配置会被拒绝并保留默认值 |
 | `SPONSOR_MESSAGE` | string | "" | 赞助商消息 |
 | `DISPLAY_TRAFFIC` | bool | true | 网卡流量显示开关 |
@@ -298,7 +298,8 @@ func LoadFromEnv() {
 - `SPEEDTEST_FILE_LIST` 使用空格分隔多个值；档位写法大小写敏感（`1MB` 有效，`1mb` 无效）
 - `SPEEDTEST_MAX_FILE_SIZE` 与档位写法一致（`512MB` / `1GB`）；非法值会记 WARN 并保留默认值
 - `SPEEDTEST_MAX_FILE_SIZE` 的**支持上限为 1GB**：更大的值会记 WARN 并保留默认值 —— 超过 1GB 的响应没有实际意义，只会放大出口流量
-- 档位被上限剔除时同样会记 WARN，提示如何保留；因此超过 1GB 的档位不会被下发也不会被服务
+- 档位被剔除时同样会记 WARN，并说明能否保留：**上限以内的**档位可调高 `SPEEDTEST_MAX_FILE_SIZE` 保留；
+  **超过 1GB 支持上限**的档位（如 `100GB`）永远无法保留 —— 上限本身有天花板，调高配置也会被拒绝
 - 布尔值必须为 "true" 或 "false"
 - 数字值使用字符串表示，自动转换
 

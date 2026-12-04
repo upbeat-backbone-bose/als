@@ -42,13 +42,19 @@ type ALSConfig struct {
 	Iperf3StartPort int `json:"-"`
 	Iperf3EndPort   int `json:"-"`
 
+	// SpeedtestFileList holds the CONFIGURED test-file tiers, exactly as
+	// the operator set them (SPEEDTEST_FILE_LIST, or the default list).
+	// The effective list -- the tiers that are actually served and that
+	// the client is offered -- is config.SpeedtestFiles(), which drops
+	// every entry that is invalid or above SpeedtestMaxFileSize.
 	SpeedtestFileList []string `json:"speedtest_files"`
 
 	// SpeedtestMaxFileSize caps the number of bytes a single speedtest
 	// response may carry (the fake-file download and the LibreSpeed
 	// garbage chunks). json:"-" because it is an internal limit the UI
 	// does not need to know: the frontend builds its size picker from
-	// SpeedtestFileList, which is already filtered against this cap.
+	// the effective list (config.SpeedtestFiles()), which is filtered
+	// against this cap.
 	SpeedtestMaxFileSize int64 `json:"-"`
 
 	SponsorMessage string `json:"sponsor_message"`
@@ -115,17 +121,48 @@ func Load() {
 // endpoints. It is nil-safe: before the configuration is loaded (the
 // --shell mode, unit tests) it falls back to the default.
 func MaxSpeedtestFileSize() int64 {
-	if Config == nil || Config.SpeedtestMaxFileSize <= 0 {
-		return DefaultSpeedtestMaxFileSize
-	}
-	return Config.SpeedtestMaxFileSize
+	return maxSpeedtestFileSizeOf(Config)
 }
 
-// SpeedtestFiles returns the effective list of servable test-file sizes.
-// Entries that exceed MaxSpeedtestFileSize are dropped when the
-// configuration is loaded, so the frontend never offers a size the backend
-// would refuse. Nil-safe for the same reason as above.
+// maxSpeedtestFileSizeOf returns the effective cap of the given
+// configuration: an unset or non-positive value falls back to the default.
+func maxSpeedtestFileSizeOf(cfg *ALSConfig) int64 {
+	if cfg == nil || cfg.SpeedtestMaxFileSize <= 0 {
+		return DefaultSpeedtestMaxFileSize
+	}
+	return cfg.SpeedtestMaxFileSize
+}
+
+// SpeedtestFiles returns the effective list of servable test-file sizes of
+// the global configuration: the configured tiers minus every entry that is
+// invalid or larger than the cap.
+//
+// The filter runs on every call, so the list the client is offered and the
+// list the fake-file handler serves can never disagree with the cap -- not
+// even when the configuration is replaced at runtime. Nil-safe for the same
+// reason as above.
 func SpeedtestFiles() []string {
+	return SpeedtestFilesOf(Config)
+}
+
+// SpeedtestFilesOf returns the effective list of servable test-file sizes
+// of the given configuration: the configured tiers minus every entry that
+// is invalid or larger than the cap of that configuration.
+func SpeedtestFilesOf(cfg *ALSConfig) []string {
+	if cfg == nil {
+		return nil
+	}
+	return filterSpeedtestFiles(cfg.SpeedtestFileList, maxSpeedtestFileSizeOf(cfg))
+}
+
+// ConfiguredSpeedtestFiles returns the test-file tiers exactly as they
+// were configured (SPEEDTEST_FILE_LIST, or the default list), without the
+// cap filter.
+//
+// The fake-file handler uses this list as its allow list and enforces the
+// cap itself, so the limit is applied where the bytes are produced. The
+// client is offered the effective list (SpeedtestFiles) instead.
+func ConfiguredSpeedtestFiles() []string {
 	if Config == nil {
 		return nil
 	}
