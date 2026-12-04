@@ -38,6 +38,14 @@ type ALSConfig struct {
 	FeatureMTR             bool `json:"feature_mtr"`
 	FeatureTraceroute      bool `json:"feature_traceroute"`
 	FeatureIfaceTraffic    bool `json:"feature_iface_traffic"`
+
+	// FeaturePprof gates the /debug/pprof/* debug endpoints. It is an
+	// internal switch, never exposed to clients: the pprof handlers leak
+	// the build path, the dependency versions and a CPU-sampling DoS knob
+	// (the "seconds" query parameter is attacker controlled). It carries
+	// json:"-" for the same reason ListenHost / ListenPort / the iperf3
+	// port range do -- it must never reach the client-facing projection.
+	FeaturePprof bool `json:"-"`
 }
 
 func GetDefaultConfig() *ALSConfig {
@@ -61,6 +69,11 @@ func GetDefaultConfig() *ALSConfig {
 		FeatureMTR:             true,
 		FeatureTraceroute:      true,
 		FeatureIfaceTraffic:    true,
+
+		// pprof is OFF by default. Enable it explicitly with
+		// ENABLE_PPROF=true when a production incident needs a heap or
+		// goroutine dump.
+		FeaturePprof: false,
 	}
 
 	return defaultConfig

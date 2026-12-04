@@ -56,6 +56,7 @@ func TestGetDefaultConfig(t *testing.T) {
 		{"FeatureMTR", got.FeatureMTR, true},
 		{"FeatureTraceroute", got.FeatureTraceroute, true},
 		{"FeatureIfaceTraffic", got.FeatureIfaceTraffic, true},
+		{"FeaturePprof", got.FeaturePprof, false},
 	}
 	for _, c := range checks {
 		if !equalish(c.got, c.want) {
@@ -188,6 +189,7 @@ func TestLoadFromEnvAllBoolFields(t *testing.T) {
 	withEnv(t, map[string]string{
 		"DISPLAY_TRAFFIC":           "true",
 		"ENABLE_SPEEDTEST":          "true",
+		"ENABLE_PPROF":              "true",
 		"UTILITIES_SPEEDTESTDOTNET": "true",
 		"UTILITIES_PING":            "true",
 		"UTILITIES_FAKESHELL":       "true",
@@ -212,11 +214,40 @@ func TestLoadFromEnvAllBoolFields(t *testing.T) {
 		Config.FeatureMTR,
 		Config.FeatureFileSpeedtest,
 		Config.FeatureTraceroute,
+		Config.FeaturePprof,
 	}
 	for i, w := range want {
 		if !w {
 			t.Errorf("bool field %d not set to true after LoadFromEnv", i)
 		}
+	}
+}
+
+// TestLoadFromEnvPprofIsOffByDefault pins the fail-closed contract for the
+// pprof debug endpoints: without ENABLE_PPROF the switch must stay false,
+// so the endpoints are never mounted.
+func TestLoadFromEnvPprofIsOffByDefault(t *testing.T) {
+	withEnv(t, map[string]string{})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	if Config.FeaturePprof {
+		t.Error("FeaturePprof = true without ENABLE_PPROF; pprof must be opt-in")
+	}
+}
+
+// TestLoadFromEnvPprofOptIn covers the explicit opt-in path.
+func TestLoadFromEnvPprofOptIn(t *testing.T) {
+	withEnv(t, map[string]string{"ENABLE_PPROF": "true"})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	if !Config.FeaturePprof {
+		t.Error("FeaturePprof = false with ENABLE_PPROF=true")
 	}
 }
 

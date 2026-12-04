@@ -181,6 +181,76 @@ func TestStartRejectsDoubleStart(t *testing.T) {
 	wg.Wait()
 }
 
+// TestPprofNotRegisteredByDefault pins the contract that the Go pprof
+// debug endpoints are NOT mounted unless the operator explicitly asks for
+// them. The handlers leak the process command line (the absolute build
+// path), the full goroutine stacks (dependency versions and module-cache
+// layout) and a CPU-sampling knob whose "seconds" query parameter is
+// attacker controlled -- an unauthenticated CPU burn on a public host.
+func TestPprofNotRegisteredByDefault(t *testing.T) {
+	s := CreateServer()
+
+	for _, r := range s.engine.Routes() {
+		if strings.HasPrefix(r.Path, "/debug/pprof") {
+			t.Errorf("pprof route %q must not be registered by default", r.Method+" "+r.Path)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/", http.NoBody)
+	w := httptest.NewRecorder()
+	s.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("GET /debug/pprof/ status = %d; want 404", w.Code)
+	}
+}
+
+// TestPprofRegisteredWhenEnabled is the counterpart of
+// TestPprofNotRegisteredByDefault: after an explicit opt-in the endpoints
+// must actually serve, otherwise the opt-in would be pointless.
+func TestPprofRegisteredWhenEnabled(t *testing.T) {
+	s := CreateServer()
+	s.EnablePprof()
+
+	registered := false
+	for _, r := range s.engine.Routes() {
+		if r.Path == "/debug/pprof/" {
+			registered = true
+			break
+		}
+	}
+	if !registered {
+		t.Error("pprof index route was not registered after EnablePprof()")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/", http.NoBody)
+	w := httptest.NewRecorder()
+	s.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("GET /debug/pprof/ status = %d; want 200", w.Code)
+	}
+}
+
+// TestEnablePprofIsIdempotent guards the double-registration panic: gin
+// panics when the same route is registered twice, and a panic during
+// start-up would take the whole process down.
+func TestEnablePprofIsIdempotent(t *testing.T) {
+	s := CreateServer()
+	s.EnablePprof()
+	s.EnablePprof() // must not panic
+
+	count := 0
+	for _, r := range s.engine.Routes() {
+		if r.Path == "/debug/pprof/" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("pprof index route registered %d times; want 1", count)
+	}
+}
+
 // TestServerTimeoutsAreSet pins the contract that the http.Server built
 // by (*Server).Start has non-zero timeouts on every field that protects
 // against Slowloris-style attacks (read header hang, slow read, slow

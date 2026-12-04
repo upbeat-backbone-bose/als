@@ -33,6 +33,11 @@
   is **out of scope** for this audit: an explicit, table-driven test already
   documents current behavior with `TODO(security)` tags, and the fix is a
   design conversation, not a bug fix. Noting it as a known limit.
+- The `/debug/pprof/*` group was registered unconditionally by
+  `http.CreateServer()` (no session middleware, build-path and
+  dependency-version disclosure, attacker-controlled `profile?seconds=N`
+  CPU burn). A later hardening pass makes it opt-in via `ENABLE_PPROF`
+  (default off) — see **B4** below.
 
 ## 1. Behaviors (acceptance criteria)
 
@@ -86,6 +91,27 @@ window (≤ 1 s), without depending on the caller's request context.
 - The test does not assert goroutine count (Go test harness makes that
   brittle) but asserts the *observable* contract: the returned context
   is cancelled.
+
+### B4. pprof debug endpoints are not registered unless explicitly enabled
+
+`CreateServer()` MUST NOT mount the `/debug/pprof/*` handlers. The pprof
+group leaks the process command line (the absolute build path), the full
+goroutine stacks (dependency versions and module-cache layout) and exposes a
+CPU-sampling knob whose `seconds` query parameter is attacker controlled —
+an unauthenticated CPU burn on a public-facing host. It also bypasses the
+session middleware entirely.
+
+- `(*Server).EnablePprof()` mounts the group explicitly and MUST be
+  idempotent: registering the same route twice makes gin panic, and a panic
+  during start-up would take the process down.
+- The switch is driven by `ENABLE_PPROF` (`config.FeaturePprof`), which
+  defaults to `false`. `config.FeaturePprof` carries `json:"-"` — it is an
+  internal field and must never appear in the client-facing projection.
+- A regression test asserts BOTH directions:
+  1. default: no `/debug/pprof*` route appears in the engine's route table
+     AND `GET /debug/pprof/` returns 404;
+  2. after `EnablePprof()`: the route is present AND `GET /debug/pprof/`
+     returns 200.
 
 ## 2. Invariants (must NOT change)
 
@@ -158,3 +184,5 @@ will be Tier 3 with property-based tests on the WebSocket handshake.
 | B1 (Slowloris timeouts) | `backend/http/init_test.go` (new or extended) | `TestServerTimeoutsAreSet` |
 | B2 (deterministic speedtest) | `backend/als/controller/speedtest/speedtest_cli_test.go` | deadline bump + 5x CI loop in EVIDENCE |
 | B3 (GetContext goroutine terminates) | `backend/als/client/client_test.go` | `TestGetContextTerminatesOnParentCancel`, `TestGetContextTerminatesOnRequestCancel` |
+| B4 (pprof opt-in) | `backend/http/init_test.go` | `TestPprofNotRegisteredByDefault`, `TestPprofRegisteredWhenEnabled`, `TestEnablePprofIsIdempotent` |
+| B4 (pprof env switch) | `backend/config/config_test.go` | `TestLoadFromEnvPprofIsOffByDefault`, `TestLoadFromEnvPprofOptIn` |

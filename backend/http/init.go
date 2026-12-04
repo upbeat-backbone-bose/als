@@ -50,6 +50,10 @@ type Server struct {
 	listen     string
 	httpServer *http.Server
 	mu         sync.Mutex
+	// pprofOnce makes EnablePprof idempotent. Registering the same route
+	// twice makes gin panic, and a panic during start-up would take the
+	// whole process down.
+	pprofOnce sync.Once
 }
 
 func CreateServer() *Server {
@@ -58,8 +62,22 @@ func CreateServer() *Server {
 		engine: gin.Default(),
 		listen: ":8080",
 	}
-	e.registerPprof()
 	return e
+}
+
+// EnablePprof registers the Go pprof debug endpoints under /debug/pprof.
+//
+// The endpoints are deliberately NOT registered by CreateServer(): the
+// default deployment must not expose them. The handlers leak the process
+// command line (the absolute build path), the full goroutine stacks
+// (dependency versions and module-cache layout) and a CPU-sampling knob
+// whose "seconds" query parameter is attacker controlled -- an
+// unauthenticated CPU burn on a public-facing host. A caller that needs a
+// heap or goroutine dump during an incident must opt in explicitly.
+func (e *Server) EnablePprof() {
+	e.pprofOnce.Do(func() {
+		e.registerPprof()
+	})
 }
 
 func (e *Server) registerPprof() {

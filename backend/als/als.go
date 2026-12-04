@@ -24,6 +24,15 @@ var (
 func Init() {
 	aHttp := alsHttp.CreateServer()
 
+	// The pprof debug endpoints are opt-in: they leak the build path and
+	// the dependency versions, and their "seconds" parameter lets an
+	// anonymous caller pin a CPU profiler on this host. Only register them
+	// when the operator explicitly asked for them.
+	if config.Config.FeaturePprof {
+		aHttp.EnablePprof()
+		log.Default().Println("pprof debug endpoints enabled at /debug/pprof/*")
+	}
+
 	log.Default().Println("Listen on: " + config.Config.ListenHost + ":" + config.Config.ListenPort)
 	aHttp.SetListen(config.Config.ListenHost + ":" + config.Config.ListenPort)
 

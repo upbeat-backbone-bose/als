@@ -244,10 +244,14 @@ backend/
 | `/session/:session/speedtest/download` | GET | LibreSpeed 下载 | Session URL 参数 |
 | `/session/:session/speedtest/upload` | POST | LibreSpeed 上传 | Session URL 参数 |
 | `/session/:session/speedtest/empty` | GET | LibreSpeed 延迟/抖动探测 | Session URL 参数 |
-| `/debug/pprof/*` | GET/POST | Go pprof 调试端点（13 个） | **无** |
+| `/debug/pprof/*` | GET/POST | Go pprof 调试端点（11 个路径 / 12 个 handler） | **默认无**（需 `ENABLE_PPROF=true`） |
 
-> `/debug/pprof/*` 由 `backend/http/init.go:61` 的 `registerPprof()` **无条件注册**（未按环境关闭），
-> 且不经过 Session 鉴权中间件；对外暴露前请自行评估风险。
+> `/debug/pprof/*` 由 `backend/http/init.go` 的 `registerPprof()` 注册，但**默认不注册**：
+> `CreateServer()` 不挂载这组路由，只有 `config.FeaturePprof` 为真（即 `ENABLE_PPROF=true`）时
+> `als.Init()` 才调用 `(*Server).EnablePprof()` 显式开启。
+> 开启后该组**不经过 Session 鉴权中间件**，会泄露构建路径与依赖版本，
+> 且 `/debug/pprof/profile?seconds=N` 的 `N` 由请求方控制（可让匿名访客把 CPU 采样器钉在主机上）——
+> 因此只在排障期间临时开启，用完即关。
 
 ### 4.2 WebSocket
 

@@ -55,6 +55,9 @@ type ALSConfig struct {
     FeatureTraceroute      bool
     FeatureIfaceTraffic    bool
     
+    // pprof 调试端点开关（内部字段，不下发给前端）
+    FeaturePprof bool
+    
     // iPerf3 配置
     Iperf3StartPort int
     Iperf3EndPort   int
@@ -149,6 +152,7 @@ func LoadFromEnv() {
         "UTILITIES_MTR":             &Config.FeatureMTR,
         "UTILITIES_FILESPEEDTEST":   &Config.FeatureFileSpeedtest,
         "UTILITIES_TRACEROUTE":      &Config.FeatureTraceroute,
+        "ENABLE_PPROF":              &Config.FeaturePprof,
     }
 
     for envVar, configField := range envVarsBool {
@@ -187,6 +191,9 @@ func GetDefaultConfig() *ALSConfig {
         FeatureMTR:             true,
         FeatureTraceroute:      true,
         FeatureIfaceTraffic:    true,
+        
+        // pprof 调试端点默认关闭，需 ENABLE_PPROF=true 显式开启
+        FeaturePprof: false,
     }
 }
 ```
