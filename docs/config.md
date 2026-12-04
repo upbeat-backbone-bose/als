@@ -78,14 +78,14 @@ var IsInternalCall bool
 ### 3.1 主流程
 
 ```go
-// backend/config/init.go:69-73
+// backend/config/init.go:108-112
 func Load() {
     // default config
     Config = GetDefaultConfig()
     LoadFromEnv()
 }
 
-// backend/config/init.go:75-95
+// backend/config/init.go:134-154
 func LoadWebConfig() {
     // 1. 加载默认配置 + 环境变量
     Load()
@@ -149,7 +149,7 @@ func GetDefaultConfig() *ALSConfig {
         // 单次测速响应字节上限（默认 1 GiB）
         SpeedtestMaxFileSize: DefaultSpeedtestMaxFileSize,
 
-        // 所有功能默认启用
+        // 所有功能默认启用（pprof 除外）
         FeaturePing:            true,
         FeatureShell:           true,
         FeatureLibrespeed:      true,
@@ -171,7 +171,7 @@ func GetDefaultConfig() *ALSConfig {
 **特点**:
 - 监听所有接口
 - 默认端口 80
-- 所有功能默认启用
+- 所有功能默认启用（pprof 除外）
 - 测速文件大小列表
 - pprof 调试端点默认**不注册**（fail-closed）
 
@@ -203,6 +203,7 @@ func LoadFromEnv() {
     envVarsBool := map[string]*bool{
         "DISPLAY_TRAFFIC":           &Config.FeatureIfaceTraffic,
         "ENABLE_SPEEDTEST":          &Config.FeatureLibrespeed,
+        "ENABLE_PPROF":              &Config.FeaturePprof,
         "UTILITIES_SPEEDTESTDOTNET": &Config.FeatureSpeedtestDotNet,
         "UTILITIES_PING":            &Config.FeaturePing,
         "UTILITIES_FAKESHELL":       &Config.FeatureShell,
@@ -244,17 +245,22 @@ func LoadFromEnv() {
     }
 
     // 特殊处理：单次响应字节上限（须在过滤列表之前解析）
+    // 上限最大 1GB，超过则记 WARN 并保留默认值
+    Config.SpeedtestMaxFileSize = DefaultSpeedtestMaxFileSize
     if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); len(v) != 0 {
         size, err := ParseSize(v)
-        if err != nil {
-            log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v", v, err)
-        } else {
+        switch {
+        case err != nil:
+            log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v; keeping %d bytes", v, err, Config.SpeedtestMaxFileSize)
+        case size > MaxSupportedSpeedtestFileSize:
+            log.Default().Printf("WARN: SPEEDTEST_MAX_FILE_SIZE %q (%d bytes) exceeds the supported maximum of %d bytes (1GB); keeping %d bytes", v, size, MaxSupportedSpeedtestFileSize, Config.SpeedtestMaxFileSize)
+        default:
             Config.SpeedtestMaxFileSize = size
         }
     }
 
     // 剔除超过上限的档位（前端下拉框直接使用该列表）
-    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, Config.SpeedtestMaxFileSize)
+    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 
     // 日志
     if !IsInternalCall {
@@ -273,7 +279,7 @@ func LoadFromEnv() {
 | `PUBLIC_IPV4` | string | (自动获取) | 公网 IPv4 地址 |
 | `PUBLIC_IPV6` | string | (自动获取) | 公网 IPv6 地址 |
 | `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件大小列表（超过 `SPEEDTEST_MAX_FILE_SIZE` 的档位会被剔除并记 WARN） |
-| `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应的字节上限（伪文件下载与 LibreSpeed 分块都受此约束；格式同 `SPEEDTEST_FILE_LIST`，如 `512MB`/`2GB`） |
+| `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应的字节上限（伪文件下载与 LibreSpeed 分块都受此约束；格式同 `SPEEDTEST_FILE_LIST`，如 `512MB`）；**最大 1GB**，超过该值的配置会被拒绝并保留默认值 |
 | `SPONSOR_MESSAGE` | string | "" | 赞助商消息 |
 | `DISPLAY_TRAFFIC` | bool | true | 网卡流量显示开关 |
 | `ENABLE_SPEEDTEST` | bool | true | LibreSpeed 开关 |
@@ -289,9 +295,10 @@ func LoadFromEnv() {
 | `UTILITIES_TRACEROUTE` | bool | true | Traceroute 开关 |
 
 **注意**: 
-- `SPEEDTEST_FILE_LIST` 使用空格分隔多个值
-- `SPEEDTEST_MAX_FILE_SIZE` 与档位写法一致（`512MB` / `2GB`）；非法值会记 WARN 并保留默认值
-- 档位被上限剔除时同样会记 WARN，提示如何保留
+- `SPEEDTEST_FILE_LIST` 使用空格分隔多个值；档位写法大小写敏感（`1MB` 有效，`1mb` 无效）
+- `SPEEDTEST_MAX_FILE_SIZE` 与档位写法一致（`512MB` / `1GB`）；非法值会记 WARN 并保留默认值
+- `SPEEDTEST_MAX_FILE_SIZE` 的**支持上限为 1GB**：更大的值会记 WARN 并保留默认值 —— 超过 1GB 的响应没有实际意义，只会放大出口流量
+- 档位被上限剔除时同样会记 WARN，提示如何保留；因此超过 1GB 的档位不会被下发也不会被服务
 - 布尔值必须为 "true" 或 "false"
 - 数字值使用字符串表示，自动转换
 

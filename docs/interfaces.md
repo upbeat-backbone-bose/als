@@ -75,7 +75,7 @@ data: {
 }
 ```
 
-**字段裁剪说明**：服务端通过 `ClientConfig` DTO 投影后再下发，**被排除的仅是** `listen_host`、`listen_port` 与 iperf3 端口段（`iperf3_start_port` / `iperf3_end_port`）这些运维端口范围（`backend/als/controller/session/session.go:20-36`）。`location`、`public_ipv4`、`public_ipv6` **会正常下发给客户端**——前端 `Information.vue` 依赖它们渲染「位置 / IPv4 / IPv6」三项。
+**字段裁剪说明**：服务端通过 `ClientConfig` DTO 投影后再下发，**被排除的仅是** `listen_host`、`listen_port`、iperf3 端口段（`iperf3_start_port` / `iperf3_end_port`）这些运维端口范围，以及两个内部开关 `speedtest_max_file_size` 与 `feature_pprof`（在 `ALSConfig` 上标记为 `json:"-"`，不会出现在下发载荷里）（`backend/als/controller/session/session.go:20-36`）。`location`、`public_ipv4`、`public_ipv6` **会正常下发给客户端**——前端 `Information.vue` 依赖它们渲染「位置 / IPv4 / IPv6」三项。
 
 **事件 3 - InterfaceCache**:
 ```
@@ -305,12 +305,13 @@ LibreSpeed 下载测试端点。
 **查询参数**:
 | 参数 | 类型 | 描述 |
 |------|------|------|
-| `ckSize` | int | 每次下载的 chunk 数量（默认 4，上限 1024） |
+| `ckSize` | int | 每次下载的 chunk 数量（默认 4；上限 1024，即 LibreSpeed 协议上限；响应总字节数另受 `SPEEDTEST_MAX_FILE_SIZE` 约束） |
 
 **响应**: 随机二进制数据流
 
 **说明**: 
 - 使用 `crypto/rand` 生成随机数据（单块固定 1 MiB）
+- 响应总字节数 = min(ckSize × 1 MiB, `SPEEDTEST_MAX_FILE_SIZE`)；该上限最大 1GB
 - 用于模拟真实下载
 
 ---
@@ -495,7 +496,7 @@ eventSource.addEventListener('MemoryUsage', (e) => {
 
 > 服务端每 **15 秒**发送一个 SSE 注释帧（`backend/als/controller/session/session.go:61-66`）。
 > 浏览器不会为注释帧触发 `onmessage`，它的作用是让代理 / TCP 空闲超时不会关闭空闲流；
-> `backend/http/init.go:29-31` 正是据此把 `WriteTimeout` 从 30s 放宽到 10m。
+> `backend/http/init.go:28-31` 正是据此把 `WriteTimeout` 从 30s 放宽到 10m。
 
 ---
 

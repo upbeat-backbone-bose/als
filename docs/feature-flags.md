@@ -90,6 +90,7 @@ type ALSConfig struct {
 | 开关名称 | 环境变量 | 默认值 | 影响功能 |
 |---------|---------|--------|----------|
 | `FeatureIfaceTraffic` | `DISPLAY_TRAFFIC` | `true` | 实时网卡流量显示 |
+| `FeaturePprof` | `ENABLE_PPROF` | `false` | `/debug/pprof/*` 调试端点（默认关闭，fail-closed） |
 
 ### 3.4 命名说明
 
@@ -168,18 +169,22 @@ func LoadFromEnv() {
         Config.SpeedtestFileList = fileLists
     }
     
-    // 处理 SPEEDTEST_MAX_FILE_SIZE 特殊配置（单次响应字节上限）
+    // 处理 SPEEDTEST_MAX_FILE_SIZE 特殊配置（单次响应字节上限，最大 1GB）
+    Config.SpeedtestMaxFileSize = DefaultSpeedtestMaxFileSize
     if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); len(v) != 0 {
         size, err := ParseSize(v)
-        if err != nil {
-            log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v", v, err)
-        } else {
+        switch {
+        case err != nil:
+            log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v; keeping %d bytes", v, err, Config.SpeedtestMaxFileSize)
+        case size > MaxSupportedSpeedtestFileSize:
+            log.Default().Printf("WARN: SPEEDTEST_MAX_FILE_SIZE %q (%d bytes) exceeds the supported maximum of %d bytes (1GB); keeping %d bytes", v, size, MaxSupportedSpeedtestFileSize, Config.SpeedtestMaxFileSize)
+        default:
             Config.SpeedtestMaxFileSize = size
         }
     }
     
     // 剔除超过上限的测速档位
-    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, Config.SpeedtestMaxFileSize)
+    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 }
 ```
 
@@ -196,7 +201,7 @@ func GetDefaultConfig() *ALSConfig {
         SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB"},
         SpeedtestMaxFileSize: DefaultSpeedtestMaxFileSize,
         
-        // 所有功能默认启用
+        // 所有功能默认启用（pprof 除外）
         FeaturePing:            true,
         FeatureShell:           true,
         FeatureLibrespeed:      true,
