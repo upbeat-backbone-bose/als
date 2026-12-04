@@ -2,11 +2,9 @@ package speedtest
 
 import (
 	"crypto/rand"
-	"fmt"
 	"io"
 	"regexp"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/samlm0/als/v2/config"
@@ -21,38 +19,13 @@ func contains(slice []string, item string) bool {
 	return false
 }
 
+// sizeToBytes converts a size label ("1GB") into a byte count.
+//
+// The conversion lives in config.ParseSize so the per-response byte cap
+// and the file list are parsed by exactly the same code -- and so the
+// overflow check happens before the multiplication instead of after it.
 func sizeToBytes(size string) (int64, error) {
-	re := regexp.MustCompile(`^(\d+)(KB|MB|GB|TB)$`)
-	matches := re.FindStringSubmatch(size)
-
-	if matches == nil {
-		return 0, fmt.Errorf("invalid size format")
-	}
-
-	num, err := strconv.ParseInt(matches[1], 10, 64)
-	if err != nil {
-		return 0, err
-	}
-
-	switch strings.ToUpper(matches[2]) {
-	case "KB":
-		num *= 1024
-	case "MB":
-		num *= 1024 * 1024
-	case "GB":
-		num *= 1024 * 1024 * 1024
-	case "TB":
-		num *= 1024 * 1024 * 1024 * 1024
-	}
-
-	// Reject zero: the streaming handler emits Content-Length: 0 and the
-	// downstream speed measurement would divide by zero. 0KB.test is a
-	// degenerate request with no useful behavior.
-	if num <= 0 {
-		return 0, fmt.Errorf("size must be positive")
-	}
-
-	return num, nil
+	return config.ParseSize(size)
 }
 
 // HandleFakeFile streams random bytes to the response to back the
@@ -72,7 +45,7 @@ func HandleFakeFile(c *gin.Context) {
 	}
 
 	filename = filename[0 : len(filename)-5]
-	if !contains(config.Config.SpeedtestFileList, filename) {
+	if !contains(config.SpeedtestFiles(), filename) {
 		c.String(404, "404 file not found")
 		return
 	}
@@ -80,6 +53,13 @@ func HandleFakeFile(c *gin.Context) {
 	size, err := sizeToBytes(filename)
 	if err != nil {
 		c.String(404, "Invalid file size")
+		return
+	}
+	// Defence in depth: the allow list is already filtered against the cap
+	// when the configuration is loaded, but the cap is the real limit and
+	// must hold even if the list was replaced afterwards.
+	if size > config.MaxSpeedtestFileSize() {
+		c.String(404, "404 file not found")
 		return
 	}
 	c.Header("Content-Type", "application/octet-stream")

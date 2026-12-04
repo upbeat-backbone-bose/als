@@ -462,10 +462,11 @@ func Handle(c *gin.Context) {
    ```go
    func HandleFakeFile(c *gin.Context) {
        filename := c.Param("filename")
-       // 校验格式 ^(\d+)(KB|MB|GB|TB)\.test$ + 白名单 + 非零大小
+       // 校验格式 ^(\d+)(KB|MB|GB|TB)\.test$ + 白名单 + 非零大小 + 字节上限
        if !re.MatchString(filename) ||
-           !contains(config.Config.SpeedtestFileList, sizeLabel) ||
-           size <= 0 {
+           !contains(config.SpeedtestFiles(), sizeLabel) ||
+           size <= 0 ||
+           size > config.MaxSpeedtestFileSize() {
            c.String(404, "404 file not found")
            return
        }

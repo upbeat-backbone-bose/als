@@ -46,7 +46,8 @@ func TestGetDefaultConfig(t *testing.T) {
 		{"Location", got.Location, ""},
 		{"Iperf3StartPort", got.Iperf3StartPort, 30000},
 		{"Iperf3EndPort", got.Iperf3EndPort, 31000},
-		{"SpeedtestFileList", got.SpeedtestFileList, []string{"1MB", "10MB", "100MB", "1GB", "100GB"}},
+		{"SpeedtestFileList", got.SpeedtestFileList, []string{"1MB", "10MB", "100MB", "1GB"}},
+		{"SpeedtestMaxFileSize", got.SpeedtestMaxFileSize, DefaultSpeedtestMaxFileSize},
 		{"FeaturePing", got.FeaturePing, true},
 		{"FeatureShell", got.FeatureShell, true},
 		{"FeatureLibrespeed", got.FeatureLibrespeed, true},
@@ -338,6 +339,161 @@ func TestLoadFromEnvSpeedtestFileListSingleItem(t *testing.T) {
 	}
 	if Config.SpeedtestFileList[0] != "1GB" {
 		t.Errorf("SpeedtestFileList[0] = %q", Config.SpeedtestFileList[0])
+	}
+}
+
+// TestLoadFromEnvSpeedtestMaxFileSize covers the per-response byte cap.
+func TestLoadFromEnvSpeedtestMaxFileSize(t *testing.T) {
+	withEnv(t, map[string]string{"SPEEDTEST_MAX_FILE_SIZE": "512MB"})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	if Config.SpeedtestMaxFileSize != 512*1024*1024 {
+		t.Errorf("SpeedtestMaxFileSize = %d; want %d", Config.SpeedtestMaxFileSize, 512*1024*1024)
+	}
+}
+
+// TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault pins the
+// fail-safe behaviour: a malformed value must not silently disable the
+// cap.
+func TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault(t *testing.T) {
+	withEnv(t, map[string]string{"SPEEDTEST_MAX_FILE_SIZE": "not-a-size"})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	if Config.SpeedtestMaxFileSize != DefaultSpeedtestMaxFileSize {
+		t.Errorf("invalid size must keep the default; got %d", Config.SpeedtestMaxFileSize)
+	}
+}
+
+// TestLoadFromEnvSpeedtestFileListFilteredByCap covers the list filter:
+// sizes larger than the cap are dropped so the frontend never offers a
+// file the backend would refuse.
+func TestLoadFromEnvSpeedtestFileListFilteredByCap(t *testing.T) {
+	withEnv(t, map[string]string{
+		"SPEEDTEST_FILE_LIST":     "1MB 10MB 100MB 1GB 100GB",
+		"SPEEDTEST_MAX_FILE_SIZE": "1GB",
+	})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	want := []string{"1MB", "10MB", "100MB", "1GB"}
+	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
+		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	}
+}
+
+// TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised proves the filter does
+// not defeat an explicit operator request: raising the cap keeps the
+// large sizes.
+func TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised(t *testing.T) {
+	withEnv(t, map[string]string{
+		"SPEEDTEST_FILE_LIST":     "1GB 100GB",
+		"SPEEDTEST_MAX_FILE_SIZE": "100GB",
+	})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	want := []string{"1GB", "100GB"}
+	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
+		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	}
+}
+
+// TestLoadFromEnvSpeedtestFileListDropsInvalidEntry covers a malformed
+// entry: it is dropped instead of being shipped to the frontend as a size
+// the backend would refuse.
+func TestLoadFromEnvSpeedtestFileListDropsInvalidEntry(t *testing.T) {
+	withEnv(t, map[string]string{"SPEEDTEST_FILE_LIST": "1MB bogus 10MB"})
+	withConfig(t, GetDefaultConfig())
+	withInternalCall(t, true)
+
+	LoadFromEnv()
+
+	want := []string{"1MB", "10MB"}
+	if !reflect.DeepEqual(Config.SpeedtestFileList, want) {
+		t.Errorf("SpeedtestFileList = %v; want %v", Config.SpeedtestFileList, want)
+	}
+}
+
+// TestFilterSpeedtestFiles covers the filter directly, including the
+// "cap is not yet applied" edge where the cap is smaller than every
+// configured size.
+func TestFilterSpeedtestFiles(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   []string
+		maxSize int64
+		want    []string
+	}{
+		{
+			name:    "everything fits",
+			files:   []string{"1MB", "10MB"},
+			maxSize: DefaultSpeedtestMaxFileSize,
+			want:    []string{"1MB", "10MB"},
+		},
+		{
+			name:    "oversized entry dropped",
+			files:   []string{"1MB", "100GB"},
+			maxSize: DefaultSpeedtestMaxFileSize,
+			want:    []string{"1MB"},
+		},
+		{
+			name:    "exactly at the cap is kept",
+			files:   []string{"1GB"},
+			maxSize: DefaultSpeedtestMaxFileSize,
+			want:    []string{"1GB"},
+		},
+		{
+			name:    "invalid entry dropped",
+			files:   []string{"1MB", "oops"},
+			maxSize: DefaultSpeedtestMaxFileSize,
+			want:    []string{"1MB"},
+		},
+		{
+			name:    "empty list stays empty",
+			files:   []string{},
+			maxSize: DefaultSpeedtestMaxFileSize,
+			want:    []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := filterSpeedtestFiles(tt.files, tt.maxSize)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("filterSpeedtestFiles(%v, %d) = %v; want %v", tt.files, tt.maxSize, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestMaxSpeedtestFileSizeFallbacks covers the nil-safe accessors used by
+// the request handlers.
+func TestMaxSpeedtestFileSizeFallbacks(t *testing.T) {
+	withConfig(t, nil)
+	if got := MaxSpeedtestFileSize(); got != DefaultSpeedtestMaxFileSize {
+		t.Errorf("MaxSpeedtestFileSize() with no config = %d; want %d", got, DefaultSpeedtestMaxFileSize)
+	}
+	if got := SpeedtestFiles(); got != nil {
+		t.Errorf("SpeedtestFiles() with no config = %v; want nil", got)
+	}
+
+	withConfig(t, &ALSConfig{SpeedtestMaxFileSize: 0})
+	if got := MaxSpeedtestFileSize(); got != DefaultSpeedtestMaxFileSize {
+		t.Errorf("MaxSpeedtestFileSize() with a zero cap = %d; want %d", got, DefaultSpeedtestMaxFileSize)
+	}
+
+	withConfig(t, &ALSConfig{SpeedtestMaxFileSize: 4096})
+	if got := MaxSpeedtestFileSize(); got != 4096 {
+		t.Errorf("MaxSpeedtestFileSize() = %d; want 4096", got)
 	}
 }
 

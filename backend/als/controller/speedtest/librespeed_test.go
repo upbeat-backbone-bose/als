@@ -9,7 +9,84 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/samlm0/als/v2/config"
 )
+
+// TestMaxDownloadChunksForResponse pins the per-response chunk budget:
+// the LibreSpeed protocol maximum (ckSize = 1024 MB) survives under the
+// default cap, and a smaller cap wins over it.
+func TestMaxDownloadChunksForResponse(t *testing.T) {
+	tests := []struct {
+		name string
+		cap  int64
+		want int
+	}{
+		{
+			name: "default cap keeps the protocol maximum",
+			cap:  config.DefaultSpeedtestMaxFileSize,
+			want: 1024,
+		},
+		{
+			name: "cap below the protocol maximum wins",
+			cap:  10 * 1024 * 1024,
+			want: 10,
+		},
+		{
+			name: "tiny cap still allows one chunk",
+			cap:  1024,
+			want: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prev := config.Config
+			config.Config = &config.ALSConfig{SpeedtestMaxFileSize: tt.cap}
+			t.Cleanup(func() { config.Config = prev })
+
+			if got := maxDownloadChunksForResponse(); got != tt.want {
+				t.Errorf("maxDownloadChunksForResponse() = %d; want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestMaxDownloadChunksCoversWorkerDefault makes sure the upstream
+// LibreSpeed worker's default request (garbagePhp_chunkSize = 100) is
+// never clamped by the default cap -- a legitimate measurement must not
+// lose bytes.
+func TestMaxDownloadChunksCoversWorkerDefault(t *testing.T) {
+	prev := config.Config
+	config.Config = &config.ALSConfig{SpeedtestMaxFileSize: config.DefaultSpeedtestMaxFileSize}
+	t.Cleanup(func() { config.Config = prev })
+
+	if got := maxDownloadChunksForResponse(); got < 100 {
+		t.Errorf("maxDownloadChunksForResponse() = %d; must cover the worker's default chunk size of 100", got)
+	}
+}
+
+// TestHandleDownloadClampsToCap proves an oversized ckSize is clamped,
+// never rejected: the upstream worker must stay protocol compatible.
+func TestHandleDownloadClampsToCap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{SpeedtestMaxFileSize: 10 * 1024 * 1024}
+	t.Cleanup(func() { config.Config = prev })
+
+	r := gin.New()
+	r.GET("/download", HandleDownload)
+
+	req := httptest.NewRequest(http.MethodGet, "/download?ckSize=1024", http.NoBody)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", w.Code)
+	}
+	if w.Body.Len() != 10*1024*1024 {
+		t.Errorf("body length = %d; want %d (10 chunks of 1 MiB)", w.Body.Len(), 10*1024*1024)
+	}
+}
 
 func TestHandleDownload(t *testing.T) {
 	gin.SetMode(gin.TestMode)

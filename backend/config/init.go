@@ -13,6 +13,12 @@ import (
 var Config *ALSConfig
 var IsInternalCall bool
 
+// DefaultSpeedtestMaxFileSize is the per-response byte cap applied to the
+// speedtest endpoints when the operator does not override it. One gibibyte
+// is enough for an accurate bandwidth measurement and bounds what a single
+// anonymous request can push out of the host.
+const DefaultSpeedtestMaxFileSize int64 = 1024 * 1024 * 1024
+
 type ALSConfig struct {
 	ListenHost string `json:"-"`
 	ListenPort string `json:"-"`
@@ -26,6 +32,13 @@ type ALSConfig struct {
 	Iperf3EndPort   int `json:"-"`
 
 	SpeedtestFileList []string `json:"speedtest_files"`
+
+	// SpeedtestMaxFileSize caps the number of bytes a single speedtest
+	// response may carry (the fake-file download and the LibreSpeed
+	// garbage chunks). json:"-" because it is an internal limit the UI
+	// does not need to know: the frontend builds its size picker from
+	// SpeedtestFileList, which is already filtered against this cap.
+	SpeedtestMaxFileSize int64 `json:"-"`
 
 	SponsorMessage string `json:"sponsor_message"`
 
@@ -56,9 +69,11 @@ func GetDefaultConfig() *ALSConfig {
 		Iperf3StartPort: 30000,
 		Iperf3EndPort:   31000,
 
-		SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB", "100GB"},
+		SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB"},
 		PublicIPv4:        "",
 		PublicIPv6:        "",
+
+		SpeedtestMaxFileSize: DefaultSpeedtestMaxFileSize,
 
 		FeaturePing:            true,
 		FeatureShell:           true,
@@ -85,6 +100,26 @@ func Load() {
 	LoadFromEnv()
 }
 
+// MaxSpeedtestFileSize returns the per-response byte cap for the speedtest
+// endpoints. It is nil-safe: before the configuration is loaded (the
+// --shell mode, unit tests) it falls back to the default.
+func MaxSpeedtestFileSize() int64 {
+	if Config == nil || Config.SpeedtestMaxFileSize <= 0 {
+		return DefaultSpeedtestMaxFileSize
+	}
+	return Config.SpeedtestMaxFileSize
+}
+
+// SpeedtestFiles returns the effective list of servable test-file sizes.
+// Entries that exceed MaxSpeedtestFileSize are dropped when the
+// configuration is loaded, so the frontend never offers a size the backend
+// would refuse. Nil-safe for the same reason as above.
+func SpeedtestFiles() []string {
+	if Config == nil {
+		return nil
+	}
+	return Config.SpeedtestFileList
+}
 func LoadWebConfig() {
 	Load()
 	LoadSponsorMessage()

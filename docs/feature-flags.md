@@ -42,6 +42,7 @@ type ALSConfig struct {
     
     // 测速配置
     SpeedtestFileList []string
+    SpeedtestMaxFileSize int64
     SponsorMessage    string
     
     // 功能开关
@@ -166,6 +167,19 @@ func LoadFromEnv() {
         fileLists := strings.Split(v, " ")
         Config.SpeedtestFileList = fileLists
     }
+    
+    // 处理 SPEEDTEST_MAX_FILE_SIZE 特殊配置（单次响应字节上限）
+    if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); len(v) != 0 {
+        size, err := ParseSize(v)
+        if err != nil {
+            log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v", v, err)
+        } else {
+            Config.SpeedtestMaxFileSize = size
+        }
+    }
+    
+    // 剔除超过上限的测速档位
+    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, Config.SpeedtestMaxFileSize)
 }
 ```
 
@@ -179,7 +193,8 @@ func GetDefaultConfig() *ALSConfig {
         Iperf3StartPort: 30000,
         Iperf3EndPort:   31000,
         
-        SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB", "100GB"},
+        SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB"},
+        SpeedtestMaxFileSize: DefaultSpeedtestMaxFileSize,
         
         // 所有功能默认启用
         FeaturePing:            true,

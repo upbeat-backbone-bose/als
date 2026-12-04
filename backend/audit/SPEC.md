@@ -113,6 +113,36 @@ session middleware entirely.
   2. after `EnablePprof()`: the route is present AND `GET /debug/pprof/`
      returns 200.
 
+### B5. A speedtest response never exceeds the configured byte cap
+
+A single HTTP response served by the speedtest endpoints (the fake-file
+download and the LibreSpeed garbage chunks) MUST NOT carry more bytes than
+`config.MaxSpeedtestFileSize()` (default 1 GiB, overridable with
+`SPEEDTEST_MAX_FILE_SIZE`).
+
+- The byte cap is **per response**, not per connection: a legitimate
+  LibreSpeed measurement opens several parallel XHRs (the upstream worker
+  defaults to 6 download streams and 3 upload streams) and each of them
+  stays within the cap. No concurrency budget is involved.
+- `ckSize` keeps its protocol range (the upstream worker documents it as
+  "how much garbage data to generate in megabytes (4-1024)"). An oversized
+  `ckSize` is **clamped**, never rejected, so the worker stays compatible.
+- The size label MUST be parsed without an integer overflow: the check
+  happens **before** the multiplication. Multiplying first and validating
+  afterwards is not safe — `16777217TB` wraps to exactly 1 TiB, a positive
+  number that would pass a `> 0` sanity check.
+- The configured file list is filtered against the cap when the
+  configuration is loaded, so the size picker shipped to the client
+  (`speedtest_files`) never offers a size the backend would refuse.
+- Regression tests:
+  1. `config.ParseSize` rejects every overflowing input, including
+     `16777217TB`;
+  2. the fake-file handler refuses an over-cap size with 404 and emits no
+     `Content-Length`;
+  3. `maxDownloadChunksForResponse` returns the protocol maximum under the
+     default cap and the cap-derived value under a smaller cap;
+  4. an oversized `ckSize` is clamped to the cap, not rejected.
+
 ## 2. Invariants (must NOT change)
 
 Each negative clause must hold after this change, with zero NEW failures in
@@ -186,3 +216,7 @@ will be Tier 3 with property-based tests on the WebSocket handshake.
 | B3 (GetContext goroutine terminates) | `backend/als/client/client_test.go` | `TestGetContextTerminatesOnParentCancel`, `TestGetContextTerminatesOnRequestCancel` |
 | B4 (pprof opt-in) | `backend/http/init_test.go` | `TestPprofNotRegisteredByDefault`, `TestPprofRegisteredWhenEnabled`, `TestEnablePprofIsIdempotent` |
 | B4 (pprof env switch) | `backend/config/config_test.go` | `TestLoadFromEnvPprofIsOffByDefault`, `TestLoadFromEnvPprofOptIn` |
+| B5 (size parser is overflow safe) | `backend/config/size_test.go` | `TestParseSize`, `FuzzParseSize` |
+| B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestFilterSpeedtestFiles`, `TestMaxSpeedtestFileSizeFallbacks` |
+| B5 (fake-file cap) | `backend/als/controller/speedtest/fakefile_handler_test.go` | `TestHandleFakeFileExceedingCapIsRefused`, `TestHandleFakeFileOverflowSizeIsRefused`, `TestHandleFakeFileCaseVariantIsRefused` |
+| B5 (LibreSpeed clamp) | `backend/als/controller/speedtest/librespeed_test.go` | `TestMaxDownloadChunksForResponse`, `TestMaxDownloadChunksCoversWorkerDefault`, `TestHandleDownloadClampsToCap` |

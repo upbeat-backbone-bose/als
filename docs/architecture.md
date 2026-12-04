@@ -273,7 +273,8 @@ backend/
 | `LOCATION` | string | (自动获取) | 服务器位置 |
 | `PUBLIC_IPV4` | string | (自动获取) | 公网 IPv4 |
 | `PUBLIC_IPV6` | string | (自动获取) | 公网 IPv6 |
-| `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB 100GB" | 测速文件列表 |
+| `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件列表 |
+| `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应字节上限 |
 | `SPONSOR_MESSAGE` | string | "" | 赞助商信息 |
 | `DISPLAY_TRAFFIC` | bool | true | 流量显示开关 |
 | `ENABLE_SPEEDTEST` | bool | true | LibreSpeed 开关 |
