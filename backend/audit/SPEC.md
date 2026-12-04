@@ -112,6 +112,18 @@ session middleware entirely.
      AND `GET /debug/pprof/` returns 404;
   2. after `EnablePprof()`: the route is present AND `GET /debug/pprof/`
      returns 200.
+- The sampling duration MUST be bounded even in the enabled state: the
+  standard library handlers read `seconds` straight from the query string
+  and apply no upper bound of their own, so `/debug/pprof/profile?seconds=999`
+  would pin a profiler on the host for 999 seconds. The value is clamped to
+  60 seconds for both `/profile` and `/trace`.
+- Importing `net/http/pprof` registers its handlers on
+  `http.DefaultServeMux` in an `init()` function — that happens whether or
+  not `EnablePprof()` was called, so the gate alone does not remove the
+  handlers from the binary. The HTTP server MUST therefore never route to
+  `http.DefaultServeMux`; a regression test asserts the server's `Handler`
+  is not the default mux, so a future refactor that introduces such a
+  fallback fails loudly instead of silently re-exposing pprof.
 
 ### B5. A speedtest response never exceeds the configured byte cap
 
@@ -223,6 +235,8 @@ will be Tier 3 with property-based tests on the WebSocket handshake.
 | B3 (GetContext goroutine terminates) | `backend/als/client/client_test.go` | `TestGetContextTerminatesOnParentCancel`, `TestGetContextTerminatesOnRequestCancel` |
 | B4 (pprof opt-in) | `backend/http/init_test.go` | `TestPprofNotRegisteredByDefault`, `TestPprofRegisteredWhenEnabled`, `TestEnablePprofIsIdempotent` |
 | B4 (pprof env switch) | `backend/config/config_test.go` | `TestLoadFromEnvPprofIsOffByDefault`, `TestLoadFromEnvPprofOptIn` |
+| B4 (sampling bound) | `backend/http/init_test.go` | `TestWithMaxSecondsClampsTheQuery` |
+| B4 (no DefaultServeMux fallback) | `backend/http/init_test.go` | `TestServerNeverUsesDefaultServeMux` |
 | B5 (size parser is overflow safe) | `backend/config/size_test.go` | `TestParseSize`, `FuzzParseSize` |
 | B5 (cap config) | `backend/config/config_test.go` | `TestLoadFromEnvSpeedtestMaxFileSize`, `TestLoadFromEnvSpeedtestMaxFileSizeInvalidKeepsDefault`, `TestLoadFromEnvSpeedtestFileListFilteredByCap`, `TestLoadFromEnvSpeedtestFileListKeptWhenCapRaised`, `TestLoadFromEnvSpeedtestFileListDropsInvalidEntry`, `TestFilterSpeedtestFiles`, `TestMaxSpeedtestFileSizeFallbacks` |
 | B5 (fake-file cap) | `backend/als/controller/speedtest/fakefile_handler_test.go` | `TestHandleFakeFileExceedingCapIsRefused`, `TestHandleFakeFileOverflowSizeIsRefused`, `TestHandleFakeFileCaseVariantIsRefused` |

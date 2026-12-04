@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/pprof"
+	"strconv"
 	"sync"
 	"time"
 
@@ -84,16 +85,42 @@ func (e *Server) registerPprof() {
 	g := e.engine.Group("/debug/pprof")
 	g.GET("/", gin.WrapH(http.HandlerFunc(pprof.Index)))
 	g.GET("/cmdline", gin.WrapH(http.HandlerFunc(pprof.Cmdline)))
-	g.GET("/profile", gin.WrapH(http.HandlerFunc(pprof.Profile)))
+	g.GET("/profile", gin.WrapH(withMaxSeconds(http.HandlerFunc(pprof.Profile))))
 	g.POST("/symbol", gin.WrapH(http.HandlerFunc(pprof.Symbol)))
 	g.GET("/symbol", gin.WrapH(http.HandlerFunc(pprof.Symbol)))
-	g.GET("/trace", gin.WrapH(http.HandlerFunc(pprof.Trace)))
+	g.GET("/trace", gin.WrapH(withMaxSeconds(http.HandlerFunc(pprof.Trace))))
 	g.GET("/allocs", gin.WrapH(pprof.Handler("allocs")))
 	g.GET("/block", gin.WrapH(pprof.Handler("block")))
 	g.GET("/goroutine", gin.WrapH(pprof.Handler("goroutine")))
 	g.GET("/heap", gin.WrapH(pprof.Handler("heap")))
 	g.GET("/mutex", gin.WrapH(pprof.Handler("mutex")))
 	g.GET("/threadcreate", gin.WrapH(pprof.Handler("threadcreate")))
+}
+
+// maxProfileSeconds bounds how long the CPU profile and the execution
+// trace may run.
+//
+// The standard library handlers read the duration straight from the
+// "seconds" query parameter and apply no upper bound of their own, so
+// /debug/pprof/profile?seconds=999 would pin a profiler on the host for
+// 999 seconds. The pprof group is opt-in, but an operator who flipped the
+// switch for a short incident should not silently publish an unbounded
+// CPU-burn knob to the world.
+const maxProfileSeconds = 60
+
+// withMaxSeconds clamps the "seconds" query parameter of a pprof handler
+// to maxProfileSeconds.
+func withMaxSeconds(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if v := r.URL.Query().Get("seconds"); v != "" {
+			if sec, err := strconv.Atoi(v); err == nil && sec > maxProfileSeconds {
+				q := r.URL.Query()
+				q.Set("seconds", strconv.Itoa(maxProfileSeconds))
+				r.URL.RawQuery = q.Encode()
+			}
+		}
+		h(w, r)
+	}
 }
 
 func (e *Server) GetEngine() *gin.Engine {

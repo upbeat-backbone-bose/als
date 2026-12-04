@@ -245,8 +245,14 @@ func SetupHttpRoute(e *gin.Engine) {
 > `backend/als/als.go` 才调用 `(*Server).EnablePprof()` 开启，并在启动日志里打印一行提示。
 > 开启后共 11 个路径 / 12 个 handler：
 > `GET /debug/pprof/`、`/cmdline`、`/profile`、`/symbol`、`/trace`、`/allocs`、`/block`、`/goroutine`、`/heap`、`/mutex`、`/threadcreate`，以及 `POST /debug/pprof/symbol`。
-> **该组不经过 Session 鉴权中间件**，会泄露构建路径与依赖版本，
-> 且 `/debug/pprof/profile?seconds=N` 的 `N` 由请求方控制 —— 仅在排障期间临时开启。
+> **该组不经过 Session 鉴权中间件**，会泄露构建路径与依赖版本 —— 仅在排障期间临时开启。
+> 采样时长有上界：`/profile` 与 `/trace` 的 `seconds` 参数被钳制到 **60 秒**
+> （标准库 handler 本身不设上界，否则 `?seconds=999` 会把采样器钉在主机上）。
+>
+> ⚠️ 注意：`net/http/pprof` 的 `init()` 会把同样的 handler 注册到 `http.DefaultServeMux`，
+> 与 `ENABLE_PPROF` 无关 —— 开关只控制 gin 路由表。因此 HTTP 服务器**绝不能**回落到
+> `http.DefaultServeMux`（当前 `Handler` 直连 gin 引擎）；`backend/http/init_test.go` 的
+> `TestServerNeverUsesDefaultServeMux` 会守住这一点。
 
 ### 3.3 中间件模块
 
