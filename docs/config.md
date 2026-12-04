@@ -37,6 +37,7 @@ type ALSConfig struct {
 
     // 测速配置
     SpeedtestFileList []string `json:"speedtest_files"`
+    SpeedtestMaxFileSize int64 `json:"-"`   // 单次响应字节上限（内部字段）
 
     // 赞助商信息
     SponsorMessage string `json:"sponsor_message"`
@@ -141,9 +142,12 @@ func GetDefaultConfig() *ALSConfig {
         Iperf3StartPort: 30000,
         Iperf3EndPort:   31000,
 
-        SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB", "100GB"},
+        SpeedtestFileList: []string{"1MB", "10MB", "100MB", "1GB"},
         PublicIPv4:        "",
         PublicIPv6:        "",
+
+        // 单次测速响应字节上限（默认 1 GiB）
+        SpeedtestMaxFileSize: DefaultSpeedtestMaxFileSize,
 
         // 所有功能默认启用
         FeaturePing:            true,
@@ -239,6 +243,19 @@ func LoadFromEnv() {
         Config.SpeedtestFileList = fileLists
     }
 
+    // 特殊处理：单次响应字节上限（须在过滤列表之前解析）
+    if v := os.Getenv("SPEEDTEST_MAX_FILE_SIZE"); len(v) != 0 {
+        size, err := ParseSize(v)
+        if err != nil {
+            log.Default().Printf("WARN: invalid SPEEDTEST_MAX_FILE_SIZE %q: %v", v, err)
+        } else {
+            Config.SpeedtestMaxFileSize = size
+        }
+    }
+
+    // 剔除超过上限的档位（前端下拉框直接使用该列表）
+    Config.SpeedtestFileList = filterSpeedtestFiles(Config.SpeedtestFileList, Config.SpeedtestMaxFileSize)
+
     // 日志
     if !IsInternalCall {
         log.Default().Println("Loading config from environment variables...")
@@ -255,7 +272,8 @@ func LoadFromEnv() {
 | `LOCATION` | string | (自动获取) | 服务器位置描述 |
 | `PUBLIC_IPV4` | string | (自动获取) | 公网 IPv4 地址 |
 | `PUBLIC_IPV6` | string | (自动获取) | 公网 IPv6 地址 |
-| `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB 100GB" | 测速文件大小列表 |
+| `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件大小列表（超过 `SPEEDTEST_MAX_FILE_SIZE` 的档位会被剔除并记 WARN） |
+| `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应的字节上限（伪文件下载与 LibreSpeed 分块都受此约束；格式同 `SPEEDTEST_FILE_LIST`，如 `512MB`/`2GB`） |
 | `SPONSOR_MESSAGE` | string | "" | 赞助商消息 |
 | `DISPLAY_TRAFFIC` | bool | true | 网卡流量显示开关 |
 | `ENABLE_SPEEDTEST` | bool | true | LibreSpeed 开关 |
@@ -272,6 +290,8 @@ func LoadFromEnv() {
 
 **注意**: 
 - `SPEEDTEST_FILE_LIST` 使用空格分隔多个值
+- `SPEEDTEST_MAX_FILE_SIZE` 与档位写法一致（`512MB` / `2GB`）；非法值会记 WARN 并保留默认值
+- 档位被上限剔除时同样会记 WARN，提示如何保留
 - 布尔值必须为 "true" 或 "false"
 - 数字值使用字符串表示，自动转换
 

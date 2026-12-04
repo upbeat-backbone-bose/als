@@ -61,7 +61,7 @@ data: {
   "location": "服务器位置描述",
   "public_ipv4": "公网 IPv4",
   "public_ipv6": "公网 IPv6",
-  "speedtest_files": ["1MB", "10MB", "100MB", "1GB", "100GB"],
+  "speedtest_files": ["1MB", "10MB", "100MB", "1GB"],
   "sponsor_message": "赞助商信息",
   "feature_ping": true,
   "feature_shell": true,
@@ -291,7 +291,7 @@ ws.onmessage = (event) => {
 - Content-Length: 文件大小
 
 **说明**: 
-- 文件大小从 `SPEEDTEST_FILE_LIST` 配置
+- 文件大小从 `SPEEDTEST_FILE_LIST` 配置，并受 `SPEEDTEST_MAX_FILE_SIZE` 约束（超过上限的档位在加载配置时即被剔除，不会出现在 `speedtest_files` 里）
 - 动态生成（`crypto/rand` 随机字节流）
 
 ---

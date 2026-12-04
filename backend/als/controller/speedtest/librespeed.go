@@ -7,7 +7,36 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/samlm0/als/v2/config"
 )
+
+// downloadChunkSize is the number of bytes one chunk of the LibreSpeed
+// garbage response carries.
+const downloadChunkSize = 1024 * 1024
+
+// maxDownloadChunks is the protocol maximum: the upstream LibreSpeed
+// worker documents ckSize as "how much garbage data to generate in
+// megabytes (4-1024)".
+const maxDownloadChunks = 1024
+
+// maxDownloadChunksForResponse returns how many 1 MiB chunks a single
+// download response may carry: the protocol maximum, further limited by
+// the configured per-response byte cap.
+//
+// The cap is per response, not per connection: a legitimate LibreSpeed
+// measurement opens several parallel XHRs (the upstream worker defaults to
+// 6 download streams and 3 upload streams), and each of them stays within
+// the cap. That is why this limit does not need a concurrency budget.
+func maxDownloadChunksForResponse() int {
+	limit := config.MaxSpeedtestFileSize() / downloadChunkSize
+	if limit > maxDownloadChunks {
+		limit = maxDownloadChunks
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	return int(limit)
+}
 
 func HandleDownload(c *gin.Context) {
 	c.Writer.WriteHeader(http.StatusOK)
@@ -15,8 +44,8 @@ func HandleDownload(c *gin.Context) {
 	if ckSize, ok := c.GetQuery("ckSize"); ok {
 		if ckSizeInt, err := strconv.Atoi(ckSize); err == nil && ckSizeInt > 0 {
 			chunks = ckSizeInt
-			if chunks > 1024 {
-				chunks = 1024
+			if limit := maxDownloadChunksForResponse(); chunks > limit {
+				chunks = limit
 			}
 		}
 	}

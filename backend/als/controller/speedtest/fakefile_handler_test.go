@@ -145,3 +145,88 @@ func TestHandleFakeFileInvalidFormatReturns404(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleFakeFileExceedingCapIsRefused covers the per-response byte
+// cap. The size IS on the allow list here -- the list was replaced after
+// the configuration was loaded -- so only the explicit cap check can
+// refuse it. That is the defence-in-depth layer.
+func TestHandleFakeFileExceedingCapIsRefused(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{
+		SpeedtestFileList:    []string{"1MB", "1GB"},
+		SpeedtestMaxFileSize: 100 * 1024 * 1024,
+	}
+	t.Cleanup(func() { config.Config = prev })
+
+	r := gin.New()
+	r.GET("/file/:filename", HandleFakeFile)
+
+	req := httptest.NewRequest(http.MethodGet, "/file/1GB.test", http.NoBody)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("status = %d; want 404; body = %q", w.Code, w.Body.String())
+	}
+	if cl := w.Header().Get("Content-Length"); cl != "" {
+		t.Errorf("Content-Length = %q; want empty (no oversized response)", cl)
+	}
+}
+
+// TestHandleFakeFileOverflowSizeIsRefused proves the int64 overflow is
+// unreachable from the HTTP surface. "16777217TB" used to wrap to exactly
+// 1 TiB -- a positive number that passed the "> 0" sanity check -- and
+// would have been served as a terabyte-sized response.
+func TestHandleFakeFileOverflowSizeIsRefused(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{
+		SpeedtestFileList:    []string{"16777217TB"},
+		SpeedtestMaxFileSize: 1024 * 1024 * 1024,
+	}
+	t.Cleanup(func() { config.Config = prev })
+
+	r := gin.New()
+	r.GET("/file/:filename", HandleFakeFile)
+
+	req := httptest.NewRequest(http.MethodGet, "/file/16777217TB.test", http.NoBody)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("status = %d; want 404; body = %q", w.Code, w.Body.String())
+	}
+	if cl := w.Header().Get("Content-Length"); cl != "" {
+		t.Errorf("Content-Length = %q; want empty (no oversized response)", cl)
+	}
+}
+
+// TestHandleFakeFileCaseVariantIsRefused covers the filename pattern: the
+// unit is case-sensitive, so "100gb.test" is not a valid size label.
+func TestHandleFakeFileCaseVariantIsRefused(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{
+		SpeedtestFileList:    []string{"100GB"},
+		SpeedtestMaxFileSize: 1024 * 1024 * 1024,
+	}
+	t.Cleanup(func() { config.Config = prev })
+
+	r := gin.New()
+	r.GET("/file/:filename", HandleFakeFile)
+
+	for _, filename := range []string{"100gb.test", "100G%20b.test", "0100GB.test"} {
+		t.Run(filename, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/file/"+filename, http.NoBody)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusNotFound {
+				t.Errorf("filename=%q: status = %d; want 404", filename, w.Code)
+			}
+		})
+	}
+}
