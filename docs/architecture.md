@@ -1,6 +1,6 @@
 # 系统架构
 
-**最后更新**: 2026-10-22
+**最后更新**: 2026-12-04
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json）-->
 
 ## 1. 系统概述
