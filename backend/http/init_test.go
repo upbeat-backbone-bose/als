@@ -341,6 +341,12 @@ func TestWithMaxSecondsClampsTheQuery(t *testing.T) {
 func TestPprofDeltaProfileRoutesAreClamped(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
+	// Lower the bound so the test neither waits 60 seconds nor leaves a
+	// sampling goroutine behind after it returns.
+	prev := maxProfileSeconds
+	maxProfileSeconds = 1
+	t.Cleanup(func() { maxProfileSeconds = prev })
+
 	s := CreateServer()
 	s.EnablePprof()
 
@@ -356,8 +362,16 @@ func TestPprofDeltaProfileRoutesAreClamped(t *testing.T) {
 	case code := <-done:
 		t.Fatalf("GET /debug/pprof/heap?seconds=1e9 answered %d immediately; "+
 			"the seconds clamp is not applied to the delta-profile routes", code)
-	case <-time.After(time.Second):
-		// Still sampling: the request was clamped to 60 seconds.
+	case <-time.After(300 * time.Millisecond):
+		// Still sampling: the request was clamped instead of rejected.
+	}
+
+	// Drain the handler so the goroutine finishes inside this test rather
+	// than outliving it with a profile snapshot held.
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the clamped delta profile did not finish within 15s")
 	}
 }
 
