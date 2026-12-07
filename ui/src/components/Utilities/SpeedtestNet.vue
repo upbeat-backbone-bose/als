@@ -155,10 +155,7 @@ onUnmounted(() => {
     <n-collapse-transition :show="speedtestData.result != ''">
       <n-alert :show-icon="false" :bordered="false">
         <a :href="speedtestData.result" target="_blank">
-          <img
-            :src="speedtestData.result + '.png'"
-            class="max-w-[300px] h-full flex mx-auto"
-          />
+          <img :src="speedtestData.result + '.png'" class="max-w-[300px] h-full flex mx-auto" />
         </a>
       </n-alert>
     </n-collapse-transition>
