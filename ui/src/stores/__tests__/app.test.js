@@ -27,7 +27,11 @@ describe('useAppStore', () => {
   afterEach(() => {
     consoleLogSpy.mockRestore()
     consoleErrorSpy.mockRestore()
-    Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, writable: true, configurable: true })
+    Object.defineProperty(window, 'innerWidth', {
+      value: originalInnerWidth,
+      writable: true,
+      configurable: true
+    })
     vi.useRealTimers()
   })
 
@@ -163,8 +167,6 @@ describe('useAppStore', () => {
     expect(store.source._listeners['Config']).toBeDefined()
     expect(store.source._listeners['MemoryUsage']).toBeDefined()
   })
-
-
 
   // ---------- reconnect stability once a Config event has been seen ----------
 
