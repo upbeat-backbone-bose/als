@@ -109,7 +109,7 @@ cd backend && go run .
 #    - 输出 ui/dist/
 #    - vite.shared.js 的 build-script 插件会在 closeBundle 阶段
 #      把 speedtest/speedtest_worker.js 拷贝到 dist/speedtest_worker.js
-#    - ui/speedtest 是 LibreSpeed 的 Git 子模块，当前锁定 v6.3.1；
+#    - ui/speedtest 是 LibreSpeed 的 Git 子模块，当前锁定 v6.3.2；
 #      首次克隆需加 --recursive（见 1.2），子模块缺失时构建会直接报错
 cd ui
 npm ci
@@ -458,7 +458,7 @@ als/
 │   │   ├── components/      # Vue 组件
 │   │   ├── config/          # 配置
 │   │   └── locales/         # 国际化
-│   ├── speedtest/           # LibreSpeed 子模块 (v6.3.1)
+│   ├── speedtest/           # LibreSpeed 子模块 (v6.3.2)
 │   └── public/
 ├── scripts/                 # 脚本
 └── .github/                 # GitHub Actions
