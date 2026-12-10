@@ -4,7 +4,7 @@
 
 **文档版本**: 1.1
 
-**最后更新**: 2026-10-22
+**最后更新**: 2026-12-10
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json）-->
 
 ## 快速导航
@@ -50,7 +50,7 @@ ALS 是一个轻量级的 Looking-glass 服务器，用于提供网络诊断和�
 ### 技术栈
 
 **后端**:
-- Go 1.27.4
+- Go 1.27.5
 - Gin Web Framework
 - Gorilla WebSocket
 - Cobra CLI

@@ -2,11 +2,11 @@
 
 **模块路径**: `backend/`
 
-**最后更新**: 2026-12-04
+**最后更新**: 2026-12-10
 
 ## 1. 模块概述
 
-ALS 的后端是使用 Go 1.27.4 构建的 HTTP 服务器，提供网络诊断和测速功能。采用 Gin Web 框架，支持 WebSocket 和 SSE 通信。
+ALS 的后端是使用 Go 1.27.5 构建的 HTTP 服务器，提供网络诊断和测速功能。采用 Gin Web 框架，支持 WebSocket 和 SSE 通信。
 
 **核心职责**:
 - HTTP 路由和中间件
@@ -829,14 +829,14 @@ func handleStatisFile(filePath string, c *gin.Context) {
 ```go
 module github.com/samlm0/als/v2
 
-go 1.27.4
+go 1.27.5
 
 require (
     github.com/creack/pty v1.1.24           // PTY 支持
     github.com/gin-gonic/gin v1.12.0        // Web 框架
     github.com/google/uuid v1.6.0           // UUID 生成
     github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // WebSocket
-    github.com/miekg/dns v1.1.73            // DNS 解析
+    github.com/miekg/dns v1.1.74            // DNS 解析
     github.com/reeflective/console v0.5.0   // 交互式 CLI
     github.com/samlm0/go-ping v0.1.0        // Ping 库
     github.com/spf13/cobra v1.10.2          // CLI 工具

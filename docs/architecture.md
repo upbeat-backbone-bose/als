@@ -1,6 +1,6 @@
 # 系统架构
 
-**最后更新**: 2026-12-04
+**最后更新**: 2026-12-10
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json）-->
 
 ## 1. 系统概述
@@ -128,7 +128,7 @@ ui/
 ### 3.2 后端组件
 
 **技术栈**:
-- Go 1.27.4
+- Go 1.27.5
 - Gin Web Framework
 - Gorilla WebSocket
 - Cobra CLI
