@@ -106,7 +106,7 @@ ui/
 ├── public/
 │   ├── favicon.ico         # 站点图标
 │   └── speedtest_worker.js # 测速 Web Worker 占位（真实 worker 由子模块在构建时拷贝）
-├── speedtest/              # LibreSpeed 子模块 (独立，当前锁定 v6.3.1)
+├── speedtest/              # LibreSpeed 子模块 (独立，当前锁定 v6.3.2)
 ├── index.html              # Vite 入口 HTML
 ├── jsconfig.json           # JS 路径别名配置
 ├── vite.config.js          # Vite 入口 (薄壳)
@@ -212,7 +212,7 @@ backend/
 - 位置：`backend/als/controller/speedtest/librespeed.go`
 - 实现：基于 LibreSpeed 项目
 - 功能：下载/上传/延迟(ping)/抖动测试
-- 前端子模块：`ui/speedtest`（Git 子模块），当前锁定 **v6.3.1**
+- 前端子模块：`ui/speedtest`（Git 子模块），当前锁定 **v6.3.2**
 
 **Speedtest.net**:
 - 位置：`backend/als/controller/speedtest/speedtest_cli.go`
