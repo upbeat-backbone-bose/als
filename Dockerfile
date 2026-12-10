@@ -1,16 +1,16 @@
-FROM node:lts-alpine AS builder_node_js_cache
-ADD ui/package.json /app/package.json
+FROM node:26.15.0-alpine AS builder_node_js_cache
+ADD ui/package.json ui/package-lock.json /app/
 WORKDIR /app
-RUN npm i
+RUN npm ci --no-audit --no-fund
 
-FROM node:lts-alpine AS builder_node_js
+FROM node:26.15.0-alpine AS builder_node_js
 ADD ui /app
 WORKDIR /app
 COPY --from=builder_node_js_cache /app/node_modules /app/node_modules
 RUN npm run build \
     && chmod -R 650 /app/dist
 
-FROM golang:1.27.4-alpine AS builder_golang
+FROM golang:1.27.5-alpine AS builder_golang
 ADD backend /app
 WORKDIR /app
 COPY --from=builder_node_js /app/dist /app/embed/ui
@@ -19,7 +19,7 @@ RUN go mod tidy
 RUN go build -o als && \
     chmod +x als
 
-FROM alpine:3 AS builder_env
+FROM alpine:3.25 AS builder_env
 WORKDIR /app
 ADD scripts /app
 RUN sh /app/install-software.sh
@@ -30,7 +30,7 @@ RUN apk add --no-cache \
     iputils
 RUN rm -rf /app
 
-FROM alpine:3
+FROM alpine:3.25
 LABEL maintainer="upbeat-backbone-bose <pnlife@gmail.com>"
 LABEL org.opencontainers.image.source="https://github.com/upbeat-backbone-bose/als"
 LABEL org.opencontainers.image.description="Another Looking-glass Server"
