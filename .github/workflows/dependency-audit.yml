@@ -81,7 +81,10 @@ jobs:
           go-version-file: 'backend/go.mod'
           cache-dependency-path: 'backend/go.sum'
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+        # Pinned: an unpinned @latest pulls an arbitrary new version into the
+        # audit job, so a govulncheck release could change the report (or
+        # break the job) without any change in this repository.
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
       - name: Scan
         shell: bash
         working-directory: ./backend
