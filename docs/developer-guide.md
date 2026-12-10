@@ -1,6 +1,6 @@
 # 开发者指南
 
-**最后更新**: 2026-10-22
+**最后更新**: 2026-12-10
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json / .github/workflows/ci.yml）-->
 
 ## 1. 开发环境搭建
@@ -16,7 +16,7 @@
 
 | 软件 | 版本 | 用途 |
 |------|------|------|
-| Go | 1.27.4 | 后端开发 |
+| Go | 1.27.5 | 后端开发 |
 | Node.js | 22+ | 前端开发 |
 | npm | 10+ | 前端依赖管理 |
 | Git | 最新 | 版本控制 |
@@ -600,7 +600,7 @@ docker build --no-cache -t als:local .
 
 ### 9.2 Debug Checklist
 
-- [ ] Go 版本 ≥ 1.27.4
+- [ ] Go 版本 ≥ 1.27.5
 - [ ] Node.js 版本 ≥ 22
 - [ ] 前端已构建 (`ui/dist/` 存在)
 - [ ] 依赖已安装 (`go mod tidy` 已完成)
