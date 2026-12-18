@@ -19,7 +19,7 @@ RUN go mod tidy
 RUN go build -o als && \
     chmod +x als
 
-FROM alpine:3.25 AS builder_env
+FROM alpine:3.25.1 AS builder_env
 WORKDIR /app
 ADD scripts /app
 RUN sh /app/install-software.sh
@@ -30,7 +30,7 @@ RUN apk add --no-cache \
     iputils
 RUN rm -rf /app
 
-FROM alpine:3.25
+FROM alpine:3.25.1
 LABEL maintainer="upbeat-backbone-bose <pnlife@gmail.com>"
 LABEL org.opencontainers.image.source="https://github.com/upbeat-backbone-bose/als"
 LABEL org.opencontainers.image.description="Another Looking-glass Server"
