@@ -1,6 +1,6 @@
 # 开发者指南
 
-**最后更新**: 2026-12-10
+**最后更新**: 2026-12-17
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json / .github/workflows/ci.yml）-->
 
 ## 1. 开发环境搭建
@@ -109,7 +109,7 @@ cd backend && go run .
 #    - 输出 ui/dist/
 #    - vite.shared.js 的 build-script 插件会在 closeBundle 阶段
 #      把 speedtest/speedtest_worker.js 拷贝到 dist/speedtest_worker.js
-#    - ui/speedtest 是 LibreSpeed 的 Git 子模块，当前锁定 v6.3.2；
+#    - ui/speedtest 是 LibreSpeed 的 Git 子模块，当前锁定 v6.3.3；
 #      首次克隆需加 --recursive（见 1.2），子模块缺失时构建会直接报错
 cd ui
 npm ci
@@ -458,7 +458,7 @@ als/
 │   │   ├── components/      # Vue 组件
 │   │   ├── config/          # 配置
 │   │   └── locales/         # 国际化
-│   ├── speedtest/           # LibreSpeed 子模块 (v6.3.2)
+│   ├── speedtest/           # LibreSpeed 子模块 (v6.3.3)
 │   └── public/
 ├── scripts/                 # 脚本
 └── .github/                 # GitHub Actions
