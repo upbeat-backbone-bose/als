@@ -1,6 +1,6 @@
 # 系统架构
 
-**最后更新**: 2026-12-10
+**最后更新**: 2026-12-17
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json）-->
 
 ## 1. 系统概述
@@ -106,7 +106,7 @@ ui/
 ├── public/
 │   ├── favicon.ico         # 站点图标
 │   └── speedtest_worker.js # 测速 Web Worker 占位（真实 worker 由子模块在构建时拷贝）
-├── speedtest/              # LibreSpeed 子模块 (独立，当前锁定 v6.3.2)
+├── speedtest/              # LibreSpeed 子模块 (独立，当前锁定 v6.3.3)
 ├── index.html              # Vite 入口 HTML
 ├── jsconfig.json           # JS 路径别名配置
 ├── vite.config.js          # Vite 入口 (薄壳)
@@ -212,7 +212,7 @@ backend/
 - 位置：`backend/als/controller/speedtest/librespeed.go`
 - 实现：基于 LibreSpeed 项目
 - 功能：下载/上传/延迟(ping)/抖动测试
-- 前端子模块：`ui/speedtest`（Git 子模块），当前锁定 **v6.3.2**
+- 前端子模块：`ui/speedtest`（Git 子模块），当前锁定 **v6.3.3**
 
 **Speedtest.net**:
 - 位置：`backend/als/controller/speedtest/speedtest_cli.go`
