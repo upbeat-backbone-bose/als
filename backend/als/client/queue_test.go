@@ -493,3 +493,71 @@ func TestWaitForHandlerParkedTimeoutWithoutHandler(t *testing.T) {
 		t.Errorf("returned too slow: %v; expected ~100ms", elapsed)
 	}
 }
+
+// TestNotifyRemainingEntriesOutsideQueueLock guards against a
+// self-deadlock in the queue handler. The handler used to invoke the
+// remaining entries' notify callbacks while holding queueLock; a
+// callback that re-enters the queue (GetQueuePositionByCtx, as the
+// speedtest CLI callback does) then re-acquires the non-reentrant
+// mutex and deadlocks the handler -- and through ShutdownQueue blocks
+// graceful shutdown.
+//
+// The head entry's callback cancels the head's caller context so the
+// handler advances to the remaining entries and invokes their
+// callbacks. Before the fix this call site deadlocked, so the
+// remaining entry's callback was never invoked.
+func TestNotifyRemainingEntriesOutsideQueueLock(t *testing.T) {
+	resetQueueForTest(t)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+
+	var headNotified int32
+	var remainingNotified int32
+
+	// Enqueue both entries before the handler starts, so the head's
+	// completion is guaranteed to leave a remaining entry behind.
+	go WaitQueue(ctxA, func() {
+		atomic.AddInt32(&headNotified, 1)
+		GetQueuePositionByCtx(ctxA)
+		cancelA()
+	})
+	awaitEnqueued(t, ctxA)
+
+	go WaitQueue(ctxB, func() {
+		// The re-entrant call happens before the counter is bumped, so
+		// a deadlocked callback leaves the counter at zero and the
+		// assertion below reports the deadlock itself.
+		GetQueuePositionByCtx(ctxB)
+		atomic.AddInt32(&remainingNotified, 1)
+	})
+	awaitEnqueued(t, ctxB)
+
+	// The handler is started without the startHandler warm-up barrier:
+	// entries are already queued, so the handler goes straight into its
+	// drain loop instead of parking on <-queueWakeup.
+	handlerCtx, cancelHandler := context.WithCancel(context.Background())
+	handlerDone := make(chan struct{})
+	go func() {
+		defer close(handlerDone)
+		HandleQueue(handlerCtx)
+	}()
+	defer func() {
+		cancelHandler()
+		select {
+		case <-handlerDone:
+		case <-time.After(2 * time.Second):
+			t.Error("HandleQueue did not exit in time")
+		}
+	}()
+
+	testutil.WaitFor(t, 5*time.Second, "remaining entry notified", func() bool {
+		return atomic.LoadInt32(&remainingNotified) > 0
+	})
+
+	if atomic.LoadInt32(&headNotified) == 0 {
+		t.Error("head entry was never notified")
+	}
+}

@@ -225,13 +225,24 @@ func HandleQueue(ctx context.Context) {
 				queueEntries = queueEntries[1:]
 			}
 
-			// Notify remaining entries of their updated queue position
+			// Collect the remaining entries' callbacks while holding the
+			// lock, but release the lock before invoking them: a notify
+			// callback may call back into the queue (e.g.
+			// GetQueuePositionByCtx from the speedtest CLI callback) and
+			// sync.Mutex is not reentrant -- invoking under the lock
+			// self-deadlocks the queue handler.
+			pending := make([]func(), 0, len(queueEntries))
 			for _, e := range queueEntries {
 				if e.notify != nil {
-					e.notify()
+					pending = append(pending, e.notify)
 				}
 			}
 			queueLock.Unlock()
+
+			// Notify remaining entries of their updated queue position
+			for _, notify := range pending {
+				notify()
+			}
 		}
 	}
 }
