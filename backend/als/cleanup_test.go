@@ -77,7 +77,7 @@ func TestCleanupExpiredClientsLogsAndStops(t *testing.T) {
 	// Run cleanup in a goroutine so the main test can drive ticks.
 	done := make(chan struct{})
 	go func() {
-		cleanupExpiredClients()
+		cleanupExpiredClients(context.Background())
 		close(done)
 	}()
 
@@ -114,7 +114,7 @@ func TestCleanupExpiredClientsExitsOnContext(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		cleanupExpiredClients()
+		cleanupExpiredClients(context.Background())
 		close(done)
 	}()
 
@@ -150,7 +150,7 @@ func TestCleanupExpiredClientsHonorsInjectedContext(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		cleanupExpiredClients()
+		cleanupExpiredClients(context.Background())
 		close(done)
 	}()
 
@@ -160,6 +160,34 @@ func TestCleanupExpiredClientsHonorsInjectedContext(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("cleanupExpiredClients did not exit")
+	}
+}
+
+// TestCleanupExpiredClientsUsesSuppliedContext pins the production
+// path: the sweep must stop when the context it was handed is
+// cancelled -- Init hands it its own context, so the sweep ends with
+// the server instead of outliving it.
+func TestCleanupExpiredClientsUsesSuppliedContext(t *testing.T) {
+	// No injection: the production path must honour the context it is
+	// given.
+	prevCtx := cleanupContext
+	cleanupContext = nil
+	t.Cleanup(func() { cleanupContext = prevCtx })
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+	go func() {
+		cleanupExpiredClients(ctx)
+		close(done)
+	}()
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cleanupExpiredClients did not exit after the supplied ctx was cancelled")
 	}
 }
 

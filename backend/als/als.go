@@ -2,7 +2,9 @@ package als
 
 import (
 	"context"
+	"errors"
 	"log"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -46,7 +48,9 @@ func Init() {
 	}
 	go timer.UpdateSystemResourceContext(ctx)
 	go client.HandleQueue(ctx)
-	go cleanupExpiredClients()
+	// The cleanup sweep must stop with the server: it is bound to
+	// Init's context, not to a background context of its own.
+	go cleanupExpiredClients(ctx)
 
 	go func() {
 		quit := make(chan os.Signal, 1)
@@ -67,20 +71,35 @@ func Init() {
 	}()
 
 	if err := aHttp.Start(); err != nil {
-		log.Default().Printf("Server failed to start: %v", err)
+		reportServerExit(err)
 	}
+}
+
+// reportServerExit classifies the error returned by the HTTP server's
+// Start(). http.ErrServerClosed is the normal outcome of a graceful
+// shutdown (the server was told to stop), not a start-up failure.
+func reportServerExit(err error) {
+	if err == nil {
+		return
+	}
+	if errors.Is(err, nethttp.ErrServerClosed) {
+		log.Default().Println("Server stopped")
+		return
+	}
+	log.Default().Printf("Server failed to start: %v", err)
 }
 
 // cleanupExpiredClients polls every cleanupInterval (default 1h) and
 // removes any client sessions whose age exceeds the package-defined
 // expiry. It exits when ctx is cancelled.
 //
-// The interval and ticker factory are overridable in tests via
-// cleanupInterval / newTickerForTest.
-func cleanupExpiredClients() {
-	ctx := cleanupContext
-	if ctx == nil {
-		ctx = context.Background()
+// In production the context is Init's context, so the sweep stops
+// together with the server. The context and the ticker factory are
+// overridable in tests via cleanupContext / cleanupInterval /
+// newTickerForTest.
+func cleanupExpiredClients(ctx context.Context) {
+	if cleanupContext != nil {
+		ctx = cleanupContext
 	}
 	interval := cleanupInterval
 	if interval == 0 {
