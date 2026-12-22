@@ -7,17 +7,18 @@ import (
 	"strings"
 )
 
-// LoadFromEnv fills the configuration from the environment. It runs
-// during startup, before the runtime discovery goroutines are started,
-// so the runtime-discovered fields (LOCATION, PUBLIC_IPV4, PUBLIC_IPV6)
-// are written directly here -- no concurrent access exists yet.
+// LoadFromEnv fills the configuration from the environment.
+//
+// LOCATION, PUBLIC_IPV4 and PUBLIC_IPV6 are the runtime-discovered
+// fields: they are guarded by the config mutex because the discovery
+// goroutines write them while the session handler reads them. They are
+// therefore set through the accessors below -- never through a raw
+// field pointer -- so that this write cannot race with a concurrent
+// reader (a discovery goroutine, or a reload).
 func LoadFromEnv() {
 	envVarsString := map[string]*string{
 		"LISTEN_IP":       &Config.ListenHost,
 		"HTTP_PORT":       &Config.ListenPort,
-		"LOCATION":        &Config.Location,
-		"PUBLIC_IPV4":     &Config.PublicIPv4,
-		"PUBLIC_IPV6":     &Config.PublicIPv6,
 		"SPONSOR_MESSAGE": &Config.SponsorMessage,
 	}
 
@@ -43,6 +44,17 @@ func LoadFromEnv() {
 		if v := os.Getenv(envVar); v != "" {
 			*configField = v
 		}
+	}
+
+	// The runtime-discovered fields go through the guarded accessors.
+	if v := os.Getenv("LOCATION"); v != "" {
+		Config.SetRuntimeLocation(v)
+	}
+	if v := os.Getenv("PUBLIC_IPV4"); v != "" {
+		Config.SetRuntimePublicIPv4(v)
+	}
+	if v := os.Getenv("PUBLIC_IPV6"); v != "" {
+		Config.SetRuntimePublicIPv6(v)
 	}
 
 	for envVar, configField := range envVarsInt {

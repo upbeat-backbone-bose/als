@@ -99,14 +99,14 @@ func TestLoadFromEnvStringFields(t *testing.T) {
 	if Config.ListenPort != "8080" {
 		t.Errorf("ListenPort = %q", Config.ListenPort)
 	}
-	if Config.Location != "Earth" {
-		t.Errorf("Location = %q", Config.Location)
+	if got := Config.RuntimeLocation(); got != "Earth" {
+		t.Errorf("Location = %q", got)
 	}
-	if Config.PublicIPv4 != "1.2.3.4" {
-		t.Errorf("PublicIPv4 = %q", Config.PublicIPv4)
+	if got := Config.RuntimePublicIPv4(); got != "1.2.3.4" {
+		t.Errorf("PublicIPv4 = %q", got)
 	}
-	if Config.PublicIPv6 != "::1" {
-		t.Errorf("PublicIPv6 = %q", Config.PublicIPv6)
+	if got := Config.RuntimePublicIPv6(); got != "::1" {
+		t.Errorf("PublicIPv6 = %q", got)
 	}
 	if Config.SponsorMessage != "hi" {
 		t.Errorf("SponsorMessage = %q", Config.SponsorMessage)

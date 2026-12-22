@@ -179,6 +179,15 @@ func Handle(c *gin.Context) {
 			if !ok {
 				return
 			}
+			// Give the takeover priority over delivery: when a newer
+			// connection took the lease over while this select was
+			// parked on the channel, the message belongs to the new
+			// connection. Hand it back instead of delivering it to a
+			// client that has already replaced this connection.
+			if lease.Superseded() {
+				clientSession.HandBack(msg)
+				return
+			}
 			c.SSEvent(msg.Name, msg.Content)
 			c.Writer.Flush()
 		}

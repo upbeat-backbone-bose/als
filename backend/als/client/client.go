@@ -73,6 +73,18 @@ func (l *Lease) supersede() {
 	l.takeoverOnce.Do(func() { close(l.takeover) })
 }
 
+// Superseded reports whether a newer connection has taken this lease
+// over. A superseded connection must stop consuming the session's
+// message channel: the messages belong to the new connection now.
+func (l *Lease) Superseded() bool {
+	select {
+	case <-l.takeover:
+		return true
+	default:
+		return false
+	}
+}
+
 // ClientSession is the server-side identity of one client. It is
 // deliberately decoupled from the SSE connection that carries its
 // events: the session (and the long-running work started under it)
@@ -278,6 +290,20 @@ func (c *ClientSession) TrySend(msg *Message) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// HandBack returns a message to the session's channel so the next
+// connection can deliver it. It is used when a connection takes a
+// message from the channel just as its lease is superseded: delivering
+// it from a connection the client already replaced would lose it.
+func (c *ClientSession) HandBack(msg *Message) {
+	select {
+	case c.Channel <- msg:
+	case <-time.After(time.Second):
+		// The channel stayed full for a whole second: the session is
+		// gone or nobody is draining it. Dropping is better than
+		// blocking the retiring handler.
 	}
 }
 

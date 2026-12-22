@@ -2,7 +2,7 @@
 
 **类别**: 核心概念
 
-**最后更新**: 2026-10-22
+**最后更新**: 2026-12-22
 
 > 本文档描述「控制台 (Fake Shell)」功能的**端到端视图**：前端 Xterm 终端 → WebSocket 桥 → `backend/fakeshell/` 限制命令菜单。如需了解最内层 Go 包（菜单、命令注册、白名单）的实现细节，见 [FakeShell 模块](fakeshell.md)。该功能由 feature flag `FeatureShell` (环境变量 `UTILITIES_FAKESHELL`) 统一控制，详见 [功能开关 §3.4](feature-flags.md#34)。
 
@@ -88,7 +88,7 @@ func HandleNewShell(c *gin.Context) {
 }
 
 func handleNewConnection(conn *websocket.Conn, session *ClientSession, ginC *gin.Context) {
-    ctx, cancel := context.WithCancel(session.GetContext(ginC.Request.Context()))
+    ctx, cancel := session.GetContext(ginC.Request.Context())
     defer cancel()
 
     // 4. 启动伪终端
@@ -304,7 +304,7 @@ argsFilter := map[string]func([]string) ([]string, error){
 
 **Context 隔离**:
 ```go
-ctx, cancel := context.WithCancel(session.GetContext())
+ctx, cancel := session.GetContext(requestCtx)
 defer cancel()
 
 cmd := exec.CommandContext(ctx, ex, "--shell")
@@ -602,7 +602,7 @@ if session.ClientIP != clientIP {
 
 ```go
 // backend/als/controller/shell/shell.go:67-74
-ctx, cancel := context.WithCancel(session.GetContext(ginC.Request.Context()))
+ctx, cancel := session.GetContext(ginC.Request.Context())
 defer cancel()
 
 cmd := exec.CommandContext(ctx, ex, "--shell")

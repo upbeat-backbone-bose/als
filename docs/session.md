@@ -156,27 +156,36 @@ func MiddlewareSessionOnUrl() gin.HandlerFunc {
 }
 ```
 
-### 2.3 销毁流程
+### 2.3 断线与销毁流程
+
+会话的生命周期与 SSE 连接**解耦**：连接断开只是"脱钩"，会话进入宽限期，宽限期
+届满才销毁。
 
 ```
 客户端                          服务器
   |                              |
   |  SSE 连接断开                |
   |----------------------------->|
-  |                              | 触发 defer
-  |                              | 1. cancel()
-  |                              | 2. RemoveClient()
-  |                              | 3. 关闭通道
+  |                              | defer: lease.Release()
+  |                              |        session.Detach(lease)
+  |                              | → 启动 StaleGrace 定时器（默认 60s）
+  |                              | 会话与其在途任务继续存活
   |                              |
+  |  （宽限期内重连 ?resume=id）  |
+  |----------------------------->| 复用同一会话对象（lease 顶替）
+  |                              |
+  |  （宽限期届满仍未重连）       |
+  |                              | → teardown: session.Close() 取消在途 ctx
+  |                              |            从 Clients 中删除
 ```
 
 **代码实现** (`backend/als/controller/session/session.go`):
 
 ```go
-defer func() {
-    cancel()
-    client.RemoveClient(uuid)
-}()
+lease := clientSession.Attach()
+if lease == nil { /* 会话已被拆除，重新创建 */ }
+defer clientSession.Detach(lease) // 进入宽限期（宽限期届满触发 teardown）
+defer lease.Release()             // 先释放：新连接等它之后才开始读通道
 ```
 
 ## 3. 会话存储
@@ -185,10 +194,18 @@ defer func() {
 
 ```go
 type ClientSession struct {
-    Channel    chan *Message       // 消息通道
-    ctx        context.Context     // 上下文
-    CreatedAt  time.Time           // 创建时间
-    cancelFunc context.CancelFunc  // 取消函数
+    Channel   chan *Message  // 消息通道（本会话的所有连接共用）
+
+    CreatedAt time.Time      // 创建时间；每次 Attach 刷新
+
+    mu    sync.Mutex
+    id    string
+    lease *Lease             // 当前持有本会话的连接
+    timer *time.Timer        // 宽限期定时器
+
+    done      chan struct{}  // 关闭即取消所有派生 ctx
+    initOnce  sync.Once
+    closeOnce sync.Once
 }
 
 var (
@@ -196,6 +213,10 @@ var (
     Clients   = make(map[string]*ClientSession)
 )
 ```
+
+> 会话不再持有 `ctx` / `cancelFunc` 字段：`GetContext(requestCtx)` 每次调用都
+> 派生一个新的 ctx 并返回自己的 `CancelFunc`（调用方必须调用以释放 watcher
+> goroutine），取消来源只有两个——请求 ctx 与会话的 `Done()`。
 
 **特点**:
 - 线程安全 (`sync.RWMutex`)
@@ -246,16 +267,21 @@ if time.Since(session.CreatedAt) > sessionExpireDuration {
 **代码实现** (`backend/als/als.go`):
 
 ```go
-func cleanupExpiredClients() {
+func cleanupExpiredClients(ctx context.Context) {
     ticker := time.NewTicker(1 * time.Hour)
+    defer ticker.Stop()
     for {
-        <-ticker.C
-        removed := client.RemoveExpiredClients()
-        if removed > 0 {
-            log.Default().Printf(
-                "Cleaned up %d expired sessions\n", 
-                removed
-            )
+        select {
+        case <-ctx.Done():
+            return // 随服务器一起停止
+        case <-ticker.C:
+            removed := client.RemoveExpiredClients()
+            if removed > 0 {
+                log.Default().Printf(
+                    "Cleaned up %d expired sessions\n",
+                    removed
+                )
+            }
         }
     }
 }
@@ -272,11 +298,9 @@ func RemoveExpiredClients() int {
     removed := 0
     
     for id, session := range Clients {
-        if session.CreatedAt.Before(expired) {
-            if session.cancelFunc != nil {
-                session.cancelFunc()
-            }
+        if session.expired() {
             delete(Clients, id)
+            session.Close() // teardown：取消该会话的在途 ctx
             removed++
         }
     }
@@ -411,7 +435,7 @@ channel := make(chan *client.Message, 64)
 ### 7.3 上下文取消
 
 ```go
-ctx, cancel := context.WithCancel(session.GetContext())
+ctx, cancel := session.GetContext(requestCtx)
 defer cancel()
 ```
 
