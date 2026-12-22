@@ -48,7 +48,10 @@ export const useAppStore = defineStore('app', () => {
 
   const reconnectEventSource = () => {
     clearTimeout(timer)
-    setTimeout(() => {
+    // Keep the handle: without it the clearTimeout above is a no-op
+    // and two errors inside the same second schedule two reconnects --
+    // two live EventSource objects for one tab.
+    timer = setTimeout(() => {
       setupEventSource()
     }, 1000)
   }
@@ -92,11 +95,13 @@ export const useAppStore = defineStore('app', () => {
     if (source.value) {
       wireEvent(source.value, name)
     }
+    // The handle removes the handler from the set it was added to, not
+    // from whatever set holds the name now: a stale handle must not
+    // unsubscribe a later registration of the same handler.
+    const own = handlers
     return () => {
-      const current = listeners.get(name)
-      if (!current) return
-      current.delete(handler)
-      if (current.size === 0) {
+      own.delete(handler)
+      if (own.size === 0 && listeners.get(name) === own) {
         listeners.delete(name)
         unwireEvent(name)
       }
@@ -121,15 +126,27 @@ export const useAppStore = defineStore('app', () => {
     const eventSource = new EventSource(
       sessionId.value ? `./session?resume=${sessionId.value}` : './session'
     )
-    // Publish the new connection before wiring: a component that
-    // subscribes from here on must attach to the new object.
-    source.value = eventSource
-
     // Re-wire the component subscriptions onto the new connection. The
     // previous EventSource is closed and its listeners are gone with
     // it, so without this the components would never see another
     // event after a reconnect.
+    //
+    // The old dispatchers are detached from the previous connection
+    // first: dropping them from the map alone would leave them
+    // attached to a connection that is still open, and they would
+    // then fan the events out twice.
+    const previous = source.value
+    for (const [name, dispatcher] of dispatchers) {
+      if (previous) {
+        previous.removeEventListener(name, dispatcher)
+      }
+    }
     dispatchers.clear()
+
+    // Publish the new connection before wiring: a component that
+    // subscribes from here on must attach to the new object.
+    source.value = eventSource
+
     for (const name of listeners.keys()) {
       wireEvent(eventSource, name)
     }
