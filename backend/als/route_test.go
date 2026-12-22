@@ -1,12 +1,15 @@
 package als
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/samlm0/als/v2/config"
+	iEmbed "github.com/samlm0/als/v2/embed"
 )
 
 // routesFor returns the list of registered routes on e.
@@ -204,5 +207,98 @@ func TestHandleStaticFileRoutesRegister(t *testing.T) {
 				t.Errorf("%s %s: status = %d; want 200 or 404", tt.method, tt.path, w.Code)
 			}
 		})
+	}
+}
+
+// findEmbeddedAsset returns the path of a file below ui/assets in the
+// embedded UI filesystem, relative to the ui root (e.g.
+// "assets/index-abc123.js"). It skips the test when the UI was not
+// built into the binary.
+func findEmbeddedAsset(t *testing.T) string {
+	t.Helper()
+
+	found := ""
+	err := fs.WalkDir(iEmbed.UIStaticFiles, "ui", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if found != "" {
+			return fs.SkipAll
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(path, "ui/assets/") {
+			found = strings.TrimPrefix(path, "ui/")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded ui: %v", err)
+	}
+	if found == "" {
+		t.Skip("no embedded asset below ui/assets; the UI was not built into the binary")
+	}
+	return found
+}
+
+// TestAssetRouteIgnoresQueryString is the B-05 regression guard: the
+// asset route used to build the file path from RequestURI, which also
+// carries the query string -- so "/assets/app.js?v=1" never resolved to
+// a file and always answered 404. The path must come from URL.Path.
+func TestAssetRouteIgnoresQueryString(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{}
+	t.Cleanup(func() { config.Config = prev })
+
+	e := gin.New()
+	SetupHttpRoute(e)
+
+	asset := findEmbeddedAsset(t)
+
+	status := func(target string) int {
+		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	plain := status("/" + asset)
+	if plain != http.StatusOK {
+		t.Fatalf("GET /%s: status = %d; want 200", asset, plain)
+	}
+
+	withQuery := status("/" + asset + "?v=1")
+	if withQuery != plain {
+		t.Errorf("GET /%s?v=1: status = %d; want %d (the query string must not affect the lookup)", asset, withQuery, plain)
+	}
+}
+
+// TestAssetRouteRejectsNonGetMethods is the B-12 regression guard: the
+// asset route was registered with e.Any, so every HTTP method (POST,
+// PUT, DELETE, ...) served the file with 200. A static asset route
+// only needs GET.
+func TestAssetRouteRejectsNonGetMethods(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{}
+	t.Cleanup(func() { config.Config = prev })
+
+	e := gin.New()
+	SetupHttpRoute(e)
+
+	asset := findEmbeddedAsset(t)
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		req := httptest.NewRequest(method, "/"+asset, http.NoBody)
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+
+		if w.Code == http.StatusOK {
+			t.Errorf("%s /%s: status = 200; want a non-200 status (the asset route must be GET only)", method, asset)
+		}
 	}
 }
