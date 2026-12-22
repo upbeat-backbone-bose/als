@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samlm0/als/v2/als/client"
+	"github.com/samlm0/go-ping"
 )
 
 func TestHandleMissingIP(t *testing.T) {
@@ -226,5 +227,63 @@ func TestHandleEmitsPingEndAfterRun(t *testing.T) {
 		case <-deadline:
 			t.Fatal("timed out waiting for PingEnd event")
 		}
+	}
+}
+
+// fakePinger is a pinger that returns immediately -- no network.
+type fakePinger struct {
+	started chan struct{}
+}
+
+func (f *fakePinger) Start(ctx context.Context) {
+	close(f.started)
+}
+
+func (f *fakePinger) GetStatistic() ping.PacketStatistic {
+	return ping.PacketStatistic{}
+}
+
+// TestRunPingReleasesTheSessionContext pins the N-4 contract at the
+// call site: runPing owns the cancel returned by GetContext and must
+// release it when the run ends. Without the cancel the watcher
+// goroutine that GetContext started stays alive for the rest of the
+// session's life -- one leaked goroutine per ping call.
+func TestRunPingReleasesTheSessionContext(t *testing.T) {
+	session := client.NewSession()
+
+	ctx, cancel := session.GetContext(context.Background())
+	ch := make(chan *client.Message, 1)
+
+	p := &fakePinger{started: make(chan struct{})}
+
+	done := make(chan struct{})
+	go func() {
+		runPing(ctx, cancel, p, ch)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runPing did not return")
+	}
+
+	// The cancel was called, so the derived context is done: the
+	// watcher goroutine has been released.
+	select {
+	case <-ctx.Done():
+		// Good.
+	case <-time.After(time.Second):
+		t.Fatal("runPing returned without releasing the session context")
+	}
+
+	// The run still delivered its final event.
+	select {
+	case msg := <-ch:
+		if msg.Name != "PingEnd" {
+			t.Errorf("message name = %q; want %q", msg.Name, "PingEnd")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runPing did not emit the PingEnd event")
 	}
 }
