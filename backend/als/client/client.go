@@ -230,9 +230,13 @@ func (c *ClientSession) teardown() {
 		c.timer = nil
 	}
 	id := c.id
+	// Close the session while still holding the lock. A connection
+	// that attaches in this window must see the closed session and
+	// start a fresh one -- otherwise it would get a lease on a session
+	// that this teardown closes right afterwards, and its stream would
+	// die immediately while the session id became unresumable.
+	c.closeLocked()
 	c.mu.Unlock()
-
-	c.Close()
 
 	if id == "" {
 		return
@@ -244,18 +248,36 @@ func (c *ClientSession) teardown() {
 	clientsMu.Unlock()
 }
 
-// Close tears the session down: the Done channel is closed, which
-// cancels every context derived through GetContext. Subsequent calls
-// are no-ops.
-func (c *ClientSession) Close() {
-	c.ensureDone()
-	c.closeOnce.Do(func() { close(c.done) })
+// closeHook is a test-only seam: it runs inside the close, so a test
+// can hold the close and observe how a concurrent Attach behaves.
+var closeHook func()
 
-	c.mu.Lock()
+// closeLocked closes the session's Done channel and stops its grace
+// timer. The caller must hold c.mu, so that the close is atomic with
+// the lease check that decides whether the session survives.
+func (c *ClientSession) closeLocked() {
+	c.ensureDone()
+	if closeHook != nil {
+		closeHook()
+	}
+	c.closeOnce.Do(func() { close(c.done) })
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
 	}
+}
+
+// Close tears the session down: the Done channel is closed, which
+// cancels every context derived through GetContext. Subsequent calls
+// are no-ops.
+//
+// The close happens under the session lock: a connection that attaches
+// at the same time either gets the lease before the close (and the
+// teardown then keeps the session alive) or sees the closed session
+// and starts a fresh one.
+func (c *ClientSession) Close() {
+	c.mu.Lock()
+	c.closeLocked()
 	c.mu.Unlock()
 }
 
@@ -334,14 +356,6 @@ func AddClient(id string, session *ClientSession) {
 	session.mu.Lock()
 	session.id = id
 	session.mu.Unlock()
-}
-
-// IsCurrent reports whether the entry stored under id is the same
-// pointer as s.
-func IsCurrent(id string, s *ClientSession) bool {
-	clientsMu.RLock()
-	defer clientsMu.RUnlock()
-	return Clients[id] == s
 }
 
 func GetClient(id string) (*ClientSession, bool) {
