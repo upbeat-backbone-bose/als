@@ -246,7 +246,7 @@ npm run test:e2e
    cb 在 `HandleQueue` 的 inner-loop 同步调用；如果 cb 内部有阻塞操作（同步 send 到 channel、`time.Sleep`、网络调用），handler 永远无法响应 ctx.Done。**SafeChannelSend 是允许的**（不阻塞），裸 `channel <- msg` **不允许**。
 
 **5. `GetContext` 每次调用都返回独立 ctx + 独立 propagation goroutine**
-   `backend/als/client/client.go::GetContext` **不**在 `ClientSession` 上存 `cancelFunc` 字段（多次并发调用会互相覆盖，导致旧 goroutine 泄漏）。每个返回的 ctx 由 caller 负责 `defer cancel()`。
+   `backend/als/client/client.go::GetContext` **不**在 `ClientSession` 上存 `cancelFunc` 字段（多次并发调用会互相覆盖，导致旧 goroutine 泄漏）。签名是 `GetContext(requestCtx) (ctx, cancel)`：每个返回的 ctx 由 caller 负责 `defer cancel()`（释放 propagation goroutine，否则每次调用泄漏 1 个 goroutine 到会话结束）。
 
    取消来源**只有两个**：① caller 的 request ctx；② 会话自身的 `Done()`（会话被拆除时）。会话生命周期与 SSE 连接**解耦**——连接断开不取消在途任务（长任务在 `client.StaleGrace` 宽限期内继续运行，客户端可 resume 回来）；只有会话 teardown（宽限期届满或过期清理）才取消在途 ctx。`RemoveClient` **不** force-cancel in-flight ctx。
 
@@ -659,7 +659,7 @@ go func() {
 **并发控制**:
 ```go
 // 使用上下文控制
-ctx, cancel := context.WithCancel(session.GetContext())
+ctx, cancel := session.GetContext(requestCtx)
 defer cancel()
 ```
 

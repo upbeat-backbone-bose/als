@@ -364,6 +364,54 @@ func TestSessionFromContextRejectsRelatedTypes(t *testing.T) {
 	}
 }
 
+// TestLeaseTakeoverHandsMessageBack pins the N-5 contract: once a
+// newer connection takes the lease over, the old connection must stop
+// consuming the session's channel -- a message it took from the
+// channel in that window is handed back instead of being delivered to
+// a connection the client has already replaced.
+func TestLeaseTakeoverHandsMessageBack(t *testing.T) {
+	session := NewSession()
+	lease1 := session.Attach()
+	if lease1 == nil {
+		t.Fatal("Attach returned nil for a fresh session")
+	}
+
+	session.Channel <- &Message{Name: "Ping", Content: "one"}
+
+	// The new connection attaches in the background: Attach waits for
+	// the retiring connection to release, which it does below.
+	attached := make(chan *Lease, 1)
+	go func() { attached <- session.Attach() }()
+
+	select {
+	case <-lease1.Takeover():
+	case <-time.After(2 * time.Second):
+		t.Fatal("lease1 was not told to step down")
+	}
+
+	msg := <-session.Channel
+	if !lease1.Superseded() {
+		t.Fatal("lease1.Superseded() = false after the takeover")
+	}
+	session.HandBack(msg)
+	lease1.Release()
+
+	lease2 := <-attached
+	if lease2 == nil {
+		t.Fatal("Attach returned nil for the new connection")
+	}
+	defer lease2.Release()
+
+	select {
+	case got := <-session.Channel:
+		if got.Name != "Ping" || got.Content != "one" {
+			t.Fatalf("handed-back message = %+v; want {Ping one}", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the message was not handed back to the session channel")
+	}
+}
+
 // TestGetContextCancelReleasesWatcherGoroutine pins the N-4 contract:
 // GetContext starts a watcher goroutine per call, so its CancelFunc
 // must release it. A caller that drops the cancel leaks one goroutine

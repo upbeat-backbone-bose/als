@@ -2,7 +2,7 @@
 
 **模块路径**: `backend/fakeshell/`
 
-**最后更新**: 2026-10-22
+**最后更新**: 2026-12-22
 
 > 本文档描述的是**端到端「控制台 (Fake Shell)」功能的最内层**（命令白名单实现层）。完整端到端链路（前端 Xterm → WebSocket 桥 → 本包）见 [控制台 (Fake Shell)](console.md#1)；该功能由 feature flag `FeatureShell` (环境变量 `UTILITIES_FAKESHELL`) 统一控制，详见 [功能开关 §3.4](feature-flags.md#34)。
 
@@ -458,7 +458,7 @@ if err := c.Run(); err != nil {
 ### 11.1 Context 复用
 
 ```go
-ctx, cancel := context.WithCancel(session.GetContext())
+ctx, cancel := session.GetContext(requestCtx)
 defer cancel()
 
 c := exec.CommandContext(ctx, command, args...)

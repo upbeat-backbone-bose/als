@@ -2,7 +2,7 @@
 
 **模块路径**: `backend/`
 
-**最后更新**: 2026-12-10
+**最后更新**: 2026-12-22
 
 ## 1. 模块概述
 
@@ -120,14 +120,14 @@ func Init() {
     }()
 
     if err := aHttp.Start(); err != nil {
-        log.Default().Printf("Server failed to start: %v", err)
+        reportServerExit(err) // http.ErrServerClosed = 正常关闭，不报"启动失败"
     }
 }
 
-func cleanupExpiredClients() {
-    ctx := cleanupContext
-    if ctx == nil {
-        ctx = context.Background()
+// cleanupExpiredClients 绑定 Init 的 ctx：服务器停止时它一起退出
+func cleanupExpiredClients(ctx context.Context) {
+    if cleanupContext != nil {
+        ctx = cleanupContext
     }
     interval := cleanupInterval
     if interval == 0 {
@@ -212,7 +212,7 @@ func SetupHttpRoute(e *gin.Engine) {
     }
 
     // 4. 静态资源
-    e.Any("/assets/:filename", handleStatisFile)
+    e.GET("/assets/:filename", handleStatisFile) // 路径取自 URL.Path，仅 GET
     e.GET("/", handleStatisFile)
     e.GET("/speedtest_worker.js", handleStatisFile)
     e.GET("/favicon.ico", handleStatisFile)
@@ -344,20 +344,27 @@ backend/als/controller/
 **关键代码**:
 ```go
 func Handle(c *gin.Context) {
-    uuid := uuid.New().String()
-    channel := make(chan *client.Message, 64)
-    clientSession := &client.ClientSession{
-        Channel:   channel,
-        CreatedAt: time.Now(),
+    // ?resume=<id> 命中存活会话时复用同一个会话对象（同一 channel / 生命周期）
+    resumeID := c.Query("resume")
+    var sessionID string
+    var clientSession *client.ClientSession
+    if resumeID != "" {
+        if old, ok := client.GetClient(resumeID); ok {
+            clientSession = old
+            sessionID = resumeID
+        }
     }
-    client.AddClient(uuid, clientSession)
+    if clientSession == nil {
+        sessionID = uuid.New().String()
+        clientSession = client.NewSession()
+        client.AddClient(sessionID, clientSession)
+    }
 
-    ctx, cancel := context.WithCancel(c.Request.Context())
-    clientSession.SetContext(ctx)
-    defer func() {
-        cancel()
-        client.RemoveClient(uuid)
-    }()
+    // 连接挂载到会话上：旧连接被告知让位（lease 顶替），会话与在途任务不受影响
+    lease := clientSession.Attach()
+    if lease == nil { /* 会话已被拆除：重新创建 */ }
+    defer clientSession.Detach(lease) // 连接结束 → 进入 StaleGrace 宽限期
+    defer lease.Release()
 
     c.Writer.Header().Set("Content-Type", "text/event-stream")
     c.Writer.Header().Set("Cache-Control", "no-cache")
@@ -538,10 +545,17 @@ var (
 )
 
 type ClientSession struct {
-    Channel    chan *Message
-    ctx        context.Context
-    CreatedAt  time.Time
-    cancelFunc context.CancelFunc
+    Channel   chan *Message
+    CreatedAt time.Time
+
+    mu    sync.Mutex
+    id    string
+    lease *Lease        // 当前持有本会话的连接
+    timer *time.Timer   // 宽限期定时器
+
+    done      chan struct{} // 关闭即取消所有派生 ctx
+    initOnce  sync.Once
+    closeOnce sync.Once
 }
 ```
 
@@ -571,12 +585,11 @@ func GetClient(id string) (*ClientSession, bool) {
 
 **移除会话**:
 ```go
+// RemoveClient 只从全局表删除条目，不取消任何在途 ctx。
+// 会话 teardown（宽限期届满 / 过期清理）才通过 session.Close() 取消在途 ctx。
 func RemoveClient(id string) {
     clientsMu.Lock()
     defer clientsMu.Unlock()
-    if client, ok := Clients[id]; ok && client.cancelFunc != nil {
-        client.cancelFunc()
-    }
     delete(Clients, id)
 }
 ```
@@ -884,7 +897,7 @@ c.Abort()
 ### 12.2 Context 错误处理
 
 ```go
-ctx, cancel := context.WithCancel(session.GetContext(ginC.Request.Context()))
+ctx, cancel := session.GetContext(ginC.Request.Context())
 defer cancel()
 ```
 

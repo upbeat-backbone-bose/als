@@ -49,6 +49,54 @@ func TestRuntimeFieldsConcurrentAccessIsRaceFree(t *testing.T) {
 	}
 }
 
+// TestLoadFromEnvRuntimeFieldsRaceFree pins the N-6 contract: the
+// runtime-discovered fields are written through the accessors, so
+// LoadFromEnv can never race with a reader of the same fields. Before
+// the fix the env loader held raw field pointers for LOCATION,
+// PUBLIC_IPV4 and PUBLIC_IPV6 and wrote them unguarded.
+func TestLoadFromEnvRuntimeFieldsRaceFree(t *testing.T) {
+	prev := Config
+	t.Cleanup(func() { Config = prev })
+	Config = &ALSConfig{}
+
+	t.Setenv("LOCATION", "Envville, Envland")
+	t.Setenv("PUBLIC_IPV4", "192.0.2.10")
+	t.Setenv("PUBLIC_IPV6", "2001:db8::10")
+
+	const iterations = 200
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			LoadFromEnv()
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			_ = Config.RuntimeLocation()
+			_ = Config.RuntimePublicIPv4()
+			_ = Config.RuntimePublicIPv6()
+		}
+	}()
+
+	wg.Wait()
+
+	if got := Config.RuntimePublicIPv4(); got != "192.0.2.10" {
+		t.Errorf("PublicIPv4 = %q; want %q", got, "192.0.2.10")
+	}
+	if got := Config.RuntimePublicIPv6(); got != "2001:db8::10" {
+		t.Errorf("PublicIPv6 = %q; want %q", got, "2001:db8::10")
+	}
+	if got := Config.RuntimeLocation(); got != "Envville, Envland" {
+		t.Errorf("Location = %q; want %q", got, "Envville, Envland")
+	}
+}
+
 // TestRuntimeFieldsOnPackageConfig pins that the accessors operate on
 // the package-level Config -- the instance the discovery goroutines
 // and the session handler actually share.
