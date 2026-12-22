@@ -2,7 +2,7 @@
 
 **模块路径**: `backend/config/`
 
-**最后更新**: 2026-12-04
+**最后更新**: 2026-12-22
 
 ## 1. 模块概述
 
@@ -103,11 +103,11 @@ func LoadWebConfig() {
         Config.FeatureIperf3 = false
     }
 
-    // 5. 获取公网 IP
-    if Config.PublicIPv4 == "" && Config.PublicIPv6 == "" {
+    // 5. 获取公网 IP（运行期字段走带锁的访问器）
+    if Config.RuntimePublicIPv4() == "" && Config.RuntimePublicIPv6() == "" {
         go func() {
             updatePublicIP()
-            if Config.Location == "" {
+            if Config.RuntimeLocation() == "" {
                 updateLocation()
             }
         }()
@@ -183,13 +183,10 @@ func GetDefaultConfig() *ALSConfig {
 
 ```go
 func LoadFromEnv() {
-    // 字符串类型环境变量
+    // 字符串类型环境变量（仅限不需要并发保护的字段）
     envVarsString := map[string]*string{
         "LISTEN_IP":       &Config.ListenHost,
         "HTTP_PORT":       &Config.ListenPort,
-        "LOCATION":        &Config.Location,
-        "PUBLIC_IPV4":     &Config.PublicIPv4,
-        "PUBLIC_IPV6":     &Config.PublicIPv6,
         "SPONSOR_MESSAGE": &Config.SponsorMessage,
     }
 
@@ -218,6 +215,17 @@ func LoadFromEnv() {
         if v := os.Getenv(envVar); v != "" {
             *configField = v
         }
+    }
+
+    // 运行期发现的字段走带锁的访问器（发现协程写、session 处理器读）
+    if v := os.Getenv("LOCATION"); v != "" {
+        Config.SetRuntimeLocation(v)
+    }
+    if v := os.Getenv("PUBLIC_IPV4"); v != "" {
+        Config.SetRuntimePublicIPv4(v)
+    }
+    if v := os.Getenv("PUBLIC_IPV6"); v != "" {
+        Config.SetRuntimePublicIPv6(v)
     }
 
     // 解析整数
@@ -320,14 +328,14 @@ func updatePublicIP() {
     resp, err := httpClient.Get("https://api.ipify.org")
     if err == nil && resp.StatusCode == http.StatusOK {
         body, _ := io.ReadAll(resp.Body)
-        Config.PublicIPv4 = string(body)
+        Config.SetRuntimePublicIPv4(string(body))
     }
 
     // 获取 IPv6
     resp, err = httpClient.Get("https://api6.ipify.org")
     if err == nil && resp.StatusCode == http.StatusOK {
         body, _ := io.ReadAll(resp.Body)
-        Config.PublicIPv6 = string(body)
+        Config.SetRuntimePublicIPv6(string(body))
     }
 }
 ```
@@ -357,8 +365,8 @@ func updateLocation() {
     }
     
     if err := json.NewDecoder(resp.Body).Decode(&data); err == nil {
-        Config.Location = fmt.Sprintf("%s, %s, %s",
-            data.City, data.Region, data.Country)
+        Config.SetRuntimeLocation(fmt.Sprintf("%s, %s, %s",
+            data.City, data.Region, data.Country))
     }
 }
 ```
@@ -465,9 +473,9 @@ func someFunction() {
         // 启用 ping 功能
     }
     
-    // 访问服务器信息
-    location := config.Config.Location
-    publicIP := config.Config.PublicIPv4
+    // 访问服务器信息（运行期字段必须走带锁的访问器）
+    location := config.Config.RuntimeLocation()
+    publicIP := config.Config.RuntimePublicIPv4()
 }
 ```
 
