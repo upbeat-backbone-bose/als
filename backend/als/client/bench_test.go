@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -164,7 +163,7 @@ drain:
 func BenchmarkWaitQueueCycle(b *testing.B) {
 	queueEntries = nil
 	queueShutdown = make(chan struct{})
-	queueShutdownOnce = sync.Once{}
+	queueShutdownClosed = false
 
 	handlerCtx, handlerCancel := context.WithCancel(context.Background())
 	defer handlerCancel()
@@ -212,7 +211,7 @@ func BenchmarkShutdownQueue(b *testing.B) {
 				b.StopTimer()
 				queueEntries = append(queueEntries[:0], entries...)
 				queueShutdown = make(chan struct{})
-				queueShutdownOnce = sync.Once{}
+				queueShutdownClosed = false
 				b.StartTimer()
 				ShutdownQueue()
 			}
