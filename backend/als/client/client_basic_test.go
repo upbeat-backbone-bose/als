@@ -364,6 +364,74 @@ func TestSessionFromContextRejectsRelatedTypes(t *testing.T) {
 	}
 }
 
+// TestAttachNeverGrantsALeaseOnATornDownSession pins the teardown
+// contract: a session that is being closed must not hand out a lease.
+//
+// The teardown decides "no new connection attached" and closes the
+// session. When those two steps were not atomic, a connection that
+// attached between them received a lease on a session that was closed
+// right afterwards: its stream died at once and its session id became
+// unresumable.
+//
+// The test holds the close (through the closeHook seam) and checks
+// that a concurrent Attach waits for it and then sees the closed
+// session.
+func TestAttachNeverGrantsALeaseOnATornDownSession(t *testing.T) {
+	prevHook := closeHook
+	t.Cleanup(func() { closeHook = prevHook })
+
+	for range 20 {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		closeHook = func() {
+			close(entered)
+			<-release
+		}
+
+		session := NewSession()
+		lease := session.Attach()
+		if lease == nil {
+			t.Fatal("Attach returned nil for a fresh session")
+		}
+		session.Detach(lease)
+
+		teardownDone := make(chan struct{})
+		go func() {
+			session.teardown()
+			close(teardownDone)
+		}()
+
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			closeHook = nil
+			t.Fatal("the teardown did not reach the close")
+		}
+
+		attachResult := make(chan *Lease, 1)
+		go func() { attachResult <- session.Attach() }()
+
+		// The attach must not complete while the session is being
+		// closed.
+		select {
+		case l := <-attachResult:
+			closeHook = nil
+			t.Fatalf("Attach returned %v while the session was being closed", l)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		close(release)
+		<-teardownDone
+
+		l := <-attachResult
+		if l != nil {
+			t.Errorf("Attach returned a lease on a closed session")
+			l.Release()
+		}
+		closeHook = nil
+	}
+}
+
 // TestLeaseTakeoverHandsMessageBack pins the N-5 contract: once a
 // newer connection takes the lease over, the old connection must stop
 // consuming the session's channel -- a message it took from the
