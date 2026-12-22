@@ -158,8 +158,9 @@ describe('SpeedtestNet.vue (SSE)', () => {
     await flushPromises()
     const setup = wrapper.vm.$.setupState
     expect(setup.speedtestData.result).toBe('https://example.com/r/abc')
-    expect(setup.speedtestData.download).toMatch(/Mbps/)
-    expect(setup.speedtestData.upload).toMatch(/Mbps/)
+    // 125000000 B/s = 1 Gbps, 62500000 B/s = 500 Mbps
+    expect(setup.speedtestData.download).toBe('1 Gbps')
+    expect(setup.speedtestData.upload).toBe('500 Mbps')
     inflight.resolve()
   })
 
