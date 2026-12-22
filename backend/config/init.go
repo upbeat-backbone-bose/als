@@ -184,10 +184,10 @@ func LoadWebConfig() {
 		Config.FeatureIperf3 = false
 	}
 
-	if Config.PublicIPv4 == "" && Config.PublicIPv6 == "" {
+	if Config.RuntimePublicIPv4() == "" && Config.RuntimePublicIPv6() == "" {
 		go func() {
 			updatePublicIP()
-			if Config.Location == "" {
+			if Config.RuntimeLocation() == "" {
 				updateLocation()
 			}
 		}()
