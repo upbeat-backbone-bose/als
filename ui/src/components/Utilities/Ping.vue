@@ -119,7 +119,7 @@ const ping = async () => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="record in records" :key="record.seq + '-' + record.from">
+        <tr v-for="record in records" :key="record.seq + '-' + record.host">
           <td>{{ record.seq }}</td>
           <td>{{ record.host }}</td>
           <td>{{ record.ttl }}</td>

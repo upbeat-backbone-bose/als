@@ -112,4 +112,22 @@ describe('Librespeed.vue', () => {
     expect(wrapper.text()).toContain('Fail')
     expect(wrapper.text()).not.toContain('Fail ms')
   })
+
+  // B-14: the component started a Web Worker and a 200ms status ticker
+  // but never cleaned them up on unmount, so both kept running after
+  // the component was gone.
+  it('terminates the worker and clears the ticker when unmounted', async () => {
+    const wrapper = createWrapper()
+    await wrapper.find('button').trigger('click')
+
+    const worker = FakeWorker.instances[0]
+    expect(worker).toBeDefined()
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+    wrapper.unmount()
+
+    expect(worker.terminated).toBe(true)
+    expect(worker.messages).toContain('abort')
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
