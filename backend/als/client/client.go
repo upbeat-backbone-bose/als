@@ -249,14 +249,15 @@ func (c *ClientSession) Close() {
 
 // GetContext returns a derived context that is cancelled when either
 // the caller's request context is cancelled or the session is torn
-// down. Each call returns an independent context with its own
-// cancellation goroutine -- callers MUST defer the returned cancel to
-// release the goroutine promptly.
+// down. The returned CancelFunc MUST be called when the work that uses
+// the context is done: the watcher goroutine that propagates the
+// session teardown lives until then, so a caller that drops the cancel
+// leaks one goroutine per call for the lifetime of the session.
 //
 // The session's lifetime is deliberately NOT tied to the SSE
 // connection: a dropped connection does not cancel the work started
 // under this session, so a reconnecting client can pick it up again.
-func (c *ClientSession) GetContext(requestCtx context.Context) context.Context {
+func (c *ClientSession) GetContext(requestCtx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(requestCtx)
 	done := c.Done()
 	go func() {
@@ -266,7 +267,7 @@ func (c *ClientSession) GetContext(requestCtx context.Context) context.Context {
 		case <-ctx.Done():
 		}
 	}()
-	return ctx
+	return ctx, cancel
 }
 
 // TrySend delivers a message to the connected client without blocking.

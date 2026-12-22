@@ -123,6 +123,15 @@ func ResetQueueForTest() {
 	}
 }
 
+// GetQueuePositionByCtx finds the queue entry whose caller ctx matches
+// the supplied ctx and returns its 1-based position and the total
+// queue length.
+//
+// A position of 0 means the ctx is not queued (any more): the entry
+// was already released -- for example when its caller's context
+// expired while the handler was notifying the other entries. Callers
+// must treat pos == 0 as "no position to report" and skip the update
+// instead of publishing "position 0 of N".
 func GetQueuePositionByCtx(ctx context.Context) (position, total int) {
 	queueLock.Lock()
 	defer queueLock.Unlock()

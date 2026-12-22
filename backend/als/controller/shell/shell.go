@@ -64,7 +64,9 @@ func HandleNewShell(c *gin.Context) {
 }
 
 func handleNewConnection(conn *websocket.Conn, session *client.ClientSession, ginC *gin.Context) {
-	ctx, cancel := context.WithCancel(session.GetContext(ginC.Request.Context()))
+	sessionCtx, cancelSession := session.GetContext(ginC.Request.Context())
+	defer cancelSession()
+	ctx, cancel := context.WithCancel(sessionCtx)
 	defer cancel()
 
 	ex, err := os.Executable()

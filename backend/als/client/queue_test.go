@@ -494,6 +494,40 @@ func TestWaitForHandlerParkedTimeoutWithoutHandler(t *testing.T) {
 	}
 }
 
+// TestGetQueuePositionByCtxReportsZeroForReleasedEntry pins the
+// contract the queue consumers rely on (N-3): an entry that has
+// already left the queue reports position 0, so the consumer must
+// skip the update instead of publishing "position 0 of N".
+func TestGetQueuePositionByCtxReportsZeroForReleasedEntry(t *testing.T) {
+	resetQueueForTest(t)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+
+	done := make(chan struct{})
+	go func() {
+		WaitQueue(ctxA, nil)
+		close(done)
+	}()
+	awaitEnqueued(t, ctxA)
+
+	if pos, total := GetQueuePositionByCtx(ctxA); pos != 1 || total != 1 {
+		t.Fatalf("queued entry = (%d, %d); want (1, 1)", pos, total)
+	}
+
+	// The caller goes away: the entry leaves the queue.
+	cancelA()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitQueue did not return after the caller ctx was cancelled")
+	}
+
+	if pos, total := GetQueuePositionByCtx(ctxA); pos != 0 || total != 0 {
+		t.Fatalf("released entry = (%d, %d); want (0, 0)", pos, total)
+	}
+}
+
 // TestNotifyRemainingEntriesOutsideQueueLock guards against a
 // self-deadlock in the queue handler. The handler used to invoke the
 // remaining entries' notify callbacks while holding queueLock; a

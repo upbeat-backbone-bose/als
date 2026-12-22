@@ -637,7 +637,9 @@ func TestResumeDoesNotCancelInflightWork(t *testing.T) {
 	}
 
 	// A long running operation started under this session.
-	workCtx, cancelWork := context.WithCancel(entry.GetContext(context.Background()))
+	sessionCtx, cancelSession := entry.GetContext(context.Background())
+	defer cancelSession()
+	workCtx, cancelWork := context.WithCancel(sessionCtx)
 	defer cancelWork()
 
 	// Reconnect with ?resume=<id>.
@@ -721,7 +723,9 @@ func TestDisconnectKeepsSessionThenTearsDownAfterGrace(t *testing.T) {
 		t.Fatalf("Clients[%q] missing after /session", sessionID)
 	}
 
-	workCtx, cancelWork := context.WithCancel(entry.GetContext(context.Background()))
+	sessionCtx, cancelSession := entry.GetContext(context.Background())
+	defer cancelSession()
+	workCtx, cancelWork := context.WithCancel(sessionCtx)
 	defer cancelWork()
 
 	// Drop the connection.

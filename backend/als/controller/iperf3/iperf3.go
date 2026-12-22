@@ -41,7 +41,9 @@ func Handle(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(clientSession.GetContext(c.Request.Context()), timeout)
+	sessionCtx, cancelSession := clientSession.GetContext(c.Request.Context())
+	defer cancelSession()
+	ctx, cancel := context.WithTimeout(sessionCtx, timeout)
 	defer cancel()
 
 	// Send the assigned port to the client. Use non-blocking send so a

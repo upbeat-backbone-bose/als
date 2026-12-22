@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -64,7 +65,8 @@ func TestRemoveClientDoesNotCancelInflightContexts(t *testing.T) {
 
 	AddClient("keepalive", session)
 
-	derived := session.GetContext(parent)
+	derived, cancelDerived := session.GetContext(parent)
+	defer cancelDerived()
 	RemoveClient("keepalive")
 
 	if _, ok := GetClient("keepalive"); ok {
@@ -99,7 +101,7 @@ func TestGetContextDoesNotLeakGoroutines(t *testing.T) {
 	ctxs := make([]context.Context, n)
 	cancels := make([]context.CancelFunc, n)
 	for i := 0; i < n; i++ {
-		ctxs[i], cancels[i] = context.WithCancel(session.GetContext(parent))
+		ctxs[i], cancels[i] = session.GetContext(parent)
 	}
 
 	// Cancelling one must not affect the others.
@@ -140,8 +142,8 @@ func TestGetContextConcurrentCallsCancelIndependently(t *testing.T) {
 
 	parent := context.Background()
 
-	ctxA, cancelA := context.WithCancel(session.GetContext(parent))
-	ctxB, cancelB := context.WithCancel(session.GetContext(parent))
+	ctxA, cancelA := session.GetContext(parent)
+	ctxB, cancelB := session.GetContext(parent)
 
 	cancelA()
 
@@ -204,7 +206,8 @@ func TestSessionCloseCancelsDerivedContext(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 
-	derived := session.GetContext(context.Background())
+	derived, cancelDerived := session.GetContext(context.Background())
+	defer cancelDerived()
 
 	select {
 	case <-derived.Done():
@@ -230,7 +233,8 @@ func TestGetContextCancelledByRequest(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 	req, reqCancel := context.WithCancel(context.Background())
-	derived := session.GetContext(req)
+	derived, cancelDerived := session.GetContext(req)
+	defer cancelDerived()
 
 	reqCancel()
 
@@ -254,7 +258,8 @@ func TestGetContextCancelledBySessionTeardown(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 
-	derived := session.GetContext(context.Background())
+	derived, cancelDerived := session.GetContext(context.Background())
+	defer cancelDerived()
 
 	session.Close()
 
@@ -359,6 +364,50 @@ func TestSessionFromContextRejectsRelatedTypes(t *testing.T) {
 	}
 }
 
+// TestGetContextCancelReleasesWatcherGoroutine pins the N-4 contract:
+// GetContext starts a watcher goroutine per call, so its CancelFunc
+// must release it. A caller that drops the cancel leaks one goroutine
+// per call for the remaining lifetime of the session.
+func TestGetContextCancelReleasesWatcherGoroutine(t *testing.T) {
+	resetClientMap()
+
+	session := &ClientSession{
+		Channel:   make(chan *Message, 1),
+		CreatedAt: time.Now(),
+	}
+
+	// Warm up so the baseline does not count goroutines that the
+	// runtime starts lazily during the loop below.
+	session = warmupSession(session)
+
+	before := runtime.NumGoroutine()
+
+	for range 200 {
+		_, cancel := session.GetContext(context.Background())
+		cancel()
+	}
+
+	// The watcher goroutines exit asynchronously after the cancel.
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before+5 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if got := runtime.NumGoroutine(); got > before+5 {
+		t.Fatalf("goroutines after 200 GetContext+cancel = %d (baseline %d); the watcher goroutines leaked",
+			got, before)
+	}
+}
+
+// warmupSession exercises GetContext once (with its cancel) so that any
+// one-time runtime goroutine is already counted in the baseline.
+func warmupSession(s *ClientSession) *ClientSession {
+	_, cancel := s.GetContext(context.Background())
+	cancel()
+	runtime.Gosched()
+	return s
+}
+
 // TestGetContextTerminatesOnSessionTeardown is the regression guard
 // for the watcher goroutine's lifetime. GetContext derives a new ctx
 // and starts a goroutine that watches the session's Done channel and
@@ -374,7 +423,8 @@ func TestGetContextTerminatesOnSessionTeardown(t *testing.T) {
 
 	// The request ctx stays alive throughout the test, so the only
 	// path to ctx.Done() is via the session's Done channel.
-	derived := session.GetContext(context.Background())
+	derived, cancelDerived := session.GetContext(context.Background())
+	defer cancelDerived()
 
 	select {
 	case <-derived.Done():
@@ -407,7 +457,8 @@ func TestGetContextTerminatesOnRequestCancel(t *testing.T) {
 	}
 
 	requestCtx, requestCancel := context.WithCancel(context.Background())
-	derived := session.GetContext(requestCtx)
+	derived, cancelDerived := session.GetContext(requestCtx)
+	defer cancelDerived()
 
 	select {
 	case <-derived.Done():

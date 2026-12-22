@@ -25,7 +25,9 @@ func HandleSpeedtestDotNet(c *gin.Context) {
 	var closed atomic.Bool
 	timeout := time.Second * 60
 
-	ctx, cancel := context.WithTimeout(clientSession.GetContext(c.Request.Context()), timeout)
+	sessionCtx, cancelSession := clientSession.GetContext(c.Request.Context())
+	defer cancelSession()
+	ctx, cancel := context.WithTimeout(sessionCtx, timeout)
 	defer cancel()
 	defer func() {
 		closed.Store(true)
@@ -36,6 +38,14 @@ func HandleSpeedtestDotNet(c *gin.Context) {
 	}()
 	client.WaitQueue(ctx, func() {
 		pos, totalPos := client.GetQueuePositionByCtx(ctx)
+		// pos == 0 means the entry already left the queue (the caller's
+		// context expired) between the handler collecting the pending
+		// notifications and running this one. There is no position to
+		// report any more: skip the message rather than telling the
+		// browser "position 0 of N".
+		if pos == 0 {
+			return
+		}
 		msg, err := json.Marshal(gin.H{"type": "queue", "pos": pos, "totalPos": totalPos})
 		if err != nil {
 			return
