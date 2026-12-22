@@ -14,7 +14,11 @@ import (
 // goroutines write them while the session handler reads them. They are
 // therefore set through the accessors below -- never through a raw
 // field pointer -- so that this write cannot race with a concurrent
-// reader (a discovery goroutine, or a reload).
+// reader (a discovery goroutine).
+//
+// The guard covers the fields, not the Config pointer itself: a
+// reload replaces Config without synchronisation, so LoadFromEnv must
+// not run while the server is serving.
 func LoadFromEnv() {
 	envVarsString := map[string]*string{
 		"LISTEN_IP":       &Config.ListenHost,
