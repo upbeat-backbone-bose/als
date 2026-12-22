@@ -198,4 +198,48 @@ describe('Ping.vue (SSE)', () => {
 
     inflight.resolve()
   })
+
+  // B-08: the row key was built from a field the record does not have
+  // ('record.from'), so every row got the key '<seq>-undefined' and
+  // two replies of the same sequence collided. The dedup key uses the
+  // host, so the row key must use it too.
+  it('renders one keyed row per distinct host of the same sequence', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const wrapper = createWrapper()
+    const inflight = startInFlightPing()
+    await wrapper.find('input').setValue('1.1.1.1')
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+
+    const store = useAppStore()
+    store.source.dispatchEvent(
+      'Ping',
+      JSON.stringify({ seq: 1, from: '1.1.1.1', ttl: 64, latency: 1000000, is_timeout: false })
+    )
+    store.source.dispatchEvent(
+      'Ping',
+      JSON.stringify({ seq: 1, from: '2.2.2.2', ttl: 63, latency: 2000000, is_timeout: false })
+    )
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows.length).toBe(2)
+
+    // The row key must identify the record: '<seq>-<host>'. With the
+    // old key ('record.from', a field the record does not have) every
+    // row got '<seq>-undefined' and the two rows collided.
+    const keys = rows.map((row) => row.element.__vnode?.key)
+    expect(keys).toContain('1-1.1.1.1')
+    expect(keys).toContain('1-2.2.2.2')
+    expect(new Set(keys).size).toBe(keys.length)
+
+    const duplicateKeyWarnings = warn.mock.calls.filter((call) =>
+      String(call[0]).includes('Duplicate keys')
+    )
+    expect(duplicateKeyWarnings).toHaveLength(0)
+
+    warn.mockRestore()
+    inflight.resolve()
+    await flushPromises()
+  })
 })

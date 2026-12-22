@@ -1,6 +1,6 @@
 <script setup>
 import { useAppStore } from '@/stores/app'
-import { toRaw, watch } from 'vue'
+import { onUnmounted, toRaw, watch } from 'vue'
 import VueApexCharts from 'vue3-apexcharts'
 import { useI18n } from 'vue-i18n'
 const appStore = useAppStore()
@@ -91,21 +91,28 @@ for (var chartId in charts.value) {
     'chart-librespeed-' + (Math.random() + 1).toString(36).substring(2)
 }
 
-const startOrStopSpeedtest = (force = false) => {
+// stopWorker tears down the speedtest worker and the 200ms status
+// ticker. `terminate()` is a hard kill (postMessage('abort') only
+// nudges the worker's own flag); using both means we don't keep
+// paying the per-tick closure cost and a stale onmessage can no
+// longer fire against a component that has unmounted.
+const stopWorker = () => {
   if (workerInstance != null) {
-    // Stop path: tear down the worker and the 200ms status ticker
-    // before clearing our handles. `terminate()` is a hard kill
-    // (postMessage('abort') only nudges the worker's own flag);
-    // using both means we don't keep paying the per-tick closure
-    // cost and a stale onmessage can no longer fire against a
-    // component that has unmounted.
     workerInstance.postMessage('abort')
     workerInstance.terminate()
     workerInstance = null
-    if (workerTimer != null) {
-      clearInterval(workerTimer)
-      workerTimer = null
-    }
+  }
+  if (workerTimer != null) {
+    clearInterval(workerTimer)
+    workerTimer = null
+  }
+}
+
+const startOrStopSpeedtest = (force = false) => {
+  if (workerInstance != null) {
+    // Stop path: tear down the worker and the 200ms status ticker
+    // before clearing our handles.
+    stopWorker()
     if (force) {
       uploadText.value = '...'
       downloadText.value = '...'
@@ -225,6 +232,14 @@ watch(locale, () => {
       }
     ])
   }
+})
+
+// The worker and its status ticker must not outlive the component:
+// without this cleanup an unmounted component keeps a live Worker and
+// a 200ms interval running for the rest of the page's life.
+onUnmounted(() => {
+  stopWorker()
+  working.value = false
 })
 </script>
 

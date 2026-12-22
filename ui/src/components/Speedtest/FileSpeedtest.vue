@@ -6,12 +6,7 @@ const url = ref(new URL(location.href))
 </script>
 
 <template>
-  <template
-    v-if="
-      (appStore.config.public_ipv4 == '' && appStore.config.public_ipv6 == '') ||
-      (appStore.config.filetest_follow_domain && appStore.config.filetest_follow_domain != '')
-    "
-  >
+  <template v-if="appStore.config.public_ipv4 == '' && appStore.config.public_ipv6 == ''">
     <n-space vertical align="center">
       <h3>{{ $t('file_speedtest') }}</h3>
       <n-space>
@@ -22,7 +17,7 @@ const url = ref(new URL(location.href))
           type="info"
           tag="a"
           target="blank"
-          :href="'./session/' + appStore.sessionId + '/speedtest/file/' + '/' + fileSize + '.test'"
+          :href="'./session/' + appStore.sessionId + '/speedtest/file/' + fileSize + '.test'"
           v-for="fileSize in appStore.config.speedtest_files"
           >{{ fileSize }}</n-button
         >
