@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// LoadFromEnv fills the configuration from the environment. It runs
+// during startup, before the runtime discovery goroutines are started,
+// so the runtime-discovered fields (LOCATION, PUBLIC_IPV4, PUBLIC_IPV6)
+// are written directly here -- no concurrent access exists yet.
 func LoadFromEnv() {
 	envVarsString := map[string]*string{
 		"LISTEN_IP":       &Config.ListenHost,

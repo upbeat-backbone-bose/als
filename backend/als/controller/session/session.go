@@ -37,9 +37,9 @@ type ClientConfig struct {
 func buildClientConfig(cfg *config.ALSConfig, clientIP string) ClientConfig {
 	return ClientConfig{
 		ClientIP:               clientIP,
-		Location:               cfg.Location,
-		PublicIPv4:             cfg.PublicIPv4,
-		PublicIPv6:             cfg.PublicIPv6,
+		Location:               cfg.RuntimeLocation(),
+		PublicIPv4:             cfg.RuntimePublicIPv4(),
+		PublicIPv6:             cfg.RuntimePublicIPv6(),
 		SpeedtestFileList:      config.SpeedtestFilesOf(cfg),
 		SponsorMessage:         cfg.SponsorMessage,
 		FeaturePing:            cfg.FeaturePing,

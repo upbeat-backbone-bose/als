@@ -43,7 +43,8 @@ func updateLocation() {
 		return
 	}
 
-	Config.Location = fmt.Sprintf("%s, %s", data["city"], data["country_name"])
-	log.Default().Println("Server location: " + Config.Location)
+	location := fmt.Sprintf("%s, %s", data["city"], data["country_name"])
+	Config.SetRuntimeLocation(location)
+	log.Default().Println("Server location: " + location)
 	log.Default().Println("Updating server location from internet successed, from ipapi.co")
 }
