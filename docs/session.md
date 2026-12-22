@@ -78,11 +78,19 @@ func Handle(c *gin.Context) {
         case <-clientSession.Done():
             return
         case msg, ok := <-clientSession.Channel:
-            c.SSEvent(msg.Name, msg.Content)
+            // 若租约已被顶替，这条消息属于新连接：还回通道，由新连接投递
+            if !deliverMessage(c, clientSession, lease, msg) {
+                return
+            }
         }
     }
 }
 ```
+
+**交接时的消息归属**：旧连接被顶替的瞬间，如果它已经从共享通道取走了一条消息，
+这条消息会被 `HandBack` 放回通道尾部，由新连接投递——消息不会丢。但它排在通道
+尾部，可能晚于其后已排队的消息到达（例如 PingEnd 之后才补上最后一条 Ping），
+即**顺序不保证**。要严格有序需要把通道换成带序号的每会话消息队列。
 
 <a id="session-usage-flow"></a>
 ### 2.2 使用流程

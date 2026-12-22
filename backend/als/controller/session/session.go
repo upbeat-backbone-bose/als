@@ -179,17 +179,28 @@ func Handle(c *gin.Context) {
 			if !ok {
 				return
 			}
-			// Give the takeover priority over delivery: when a newer
-			// connection took the lease over while this select was
-			// parked on the channel, the message belongs to the new
-			// connection. Hand it back instead of delivering it to a
-			// client that has already replaced this connection.
-			if lease.Superseded() {
-				clientSession.HandBack(msg)
+			if !deliverMessage(c, clientSession, lease, msg) {
 				return
 			}
-			c.SSEvent(msg.Name, msg.Content)
-			c.Writer.Flush()
 		}
 	}
+}
+
+// deliverMessage writes a session message to the SSE stream.
+//
+// It returns false when the lease was superseded in the meantime: the
+// message then belongs to the newer connection, so it is handed back to
+// the session channel instead of being delivered to a client that has
+// already been replaced. The caller must stop streaming in that case.
+func deliverMessage(c *gin.Context, clientSession *client.ClientSession, lease *client.Lease, msg *client.Message) bool {
+	// Give the takeover priority over delivery: when a newer
+	// connection took the lease over while the select was parked on
+	// the channel, the message belongs to the new connection.
+	if lease.Superseded() {
+		clientSession.HandBack(msg)
+		return false
+	}
+	c.SSEvent(msg.Name, msg.Content)
+	c.Writer.Flush()
+	return true
 }
