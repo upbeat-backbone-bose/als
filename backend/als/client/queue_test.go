@@ -27,8 +27,8 @@ func resetQueueForTest(t *testing.T) {
 
 	// Reset the shutdown channel so a previous test's ShutdownQueue
 	// call does not leak into this test.
-	queueShutdownOnce = sync.Once{}
 	queueShutdown = make(chan struct{})
+	queueShutdownClosed = false
 
 	for {
 		select {
@@ -492,6 +492,50 @@ func TestWaitForHandlerParkedTimeoutWithoutHandler(t *testing.T) {
 	if elapsed > 500*time.Millisecond {
 		t.Errorf("returned too slow: %v; expected ~100ms", elapsed)
 	}
+}
+
+// TestResetQueueForTestWhileWaitQueueIsParked pins that the test helper
+// can re-open the queue while callers are entering WaitQueue: the
+// shutdown channel is read by the parked callers, so replacing it
+// without the queue lock is a data race.
+//
+// The callers loop while the helper resets the queue, so the two
+// accesses really overlap; the race detector is the oracle here.
+func TestResetQueueForTestWhileWaitQueueIsParked(t *testing.T) {
+	resetQueueForTest(t)
+
+	const callers = 8
+	const rounds = 50
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				// A short-lived entry: the caller parks in the queue
+				// and leaves again.
+				ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+				WaitQueue(ctx, nil)
+				cancel()
+			}
+		}()
+	}
+
+	for range rounds {
+		ResetQueueForTest()
+	}
+
+	close(stop)
+	wg.Wait()
+	ResetQueueForTest()
 }
 
 // TestGetQueuePositionByCtxReportsZeroForReleasedEntry pins the

@@ -13,11 +13,11 @@ type queueEntry struct {
 }
 
 var (
-	queueLock         sync.Mutex
-	queueEntries      []*queueEntry            // ordered slice for FIFO
-	queueWakeup       = make(chan struct{}, 1) // signal to HandleQueue; capacity 1 prevents lost wakeups
-	queueShutdown     = make(chan struct{})    // closed once on shutdown
-	queueShutdownOnce sync.Once
+	queueLock           sync.Mutex
+	queueEntries        []*queueEntry            // ordered slice for FIFO
+	queueWakeup         = make(chan struct{}, 1) // signal to HandleQueue; capacity 1 prevents lost wakeups
+	queueShutdown       = make(chan struct{})    // closed once on shutdown
+	queueShutdownClosed bool                     // guarded by queueLock
 )
 
 func WaitQueue(ctx context.Context, cb func()) {
@@ -32,6 +32,10 @@ func WaitQueue(ctx context.Context, cb func()) {
 
 	queueLock.Lock()
 	queueEntries = append(queueEntries, entry)
+	// Read the shutdown channel under the lock: the test helper
+	// re-opens the queue by replacing the channel, and reading the
+	// package variable without the lock is a data race.
+	shutdown := queueShutdown
 	queueLock.Unlock()
 
 	defer func() {
@@ -62,7 +66,7 @@ func WaitQueue(ctx context.Context, cb func()) {
 	select {
 	case <-queueCtx.Done():
 	case <-ctx.Done():
-	case <-queueShutdown:
+	case <-shutdown:
 	}
 }
 
@@ -73,10 +77,17 @@ func WaitQueue(ctx context.Context, cb func()) {
 // returns — unblock through the closed channel rather than waiting
 // forever on a queueCtx that will never be cancelled.
 func ShutdownQueue() {
-	queueShutdownOnce.Do(func() { close(queueShutdown) })
-
 	queueLock.Lock()
 	defer queueLock.Unlock()
+
+	// The channel is closed under the lock: the test helper replaces
+	// it (see ResetQueueForTest), so closing it without the lock would
+	// race with that replacement.
+	if !queueShutdownClosed {
+		queueShutdownClosed = true
+		close(queueShutdown)
+	}
+
 	for _, e := range queueEntries {
 		if e != nil && e.cancel != nil {
 			e.cancel()
@@ -117,14 +128,16 @@ func ResetQueueForTest() {
 	ShutdownQueue()
 	queueLock.Lock()
 	queueEntries = nil
+	// Re-open the queue under the lock: the channel is read by the
+	// parked WaitQueue calls, so replacing it without the lock is a
+	// data race.
+	queueShutdown = make(chan struct{})
+	queueShutdownClosed = false
 	queueLock.Unlock()
 	for {
 		select {
 		case <-queueWakeup:
 		default:
-			// The queue is drained: re-open it and return.
-			queueShutdownOnce = sync.Once{}
-			queueShutdown = make(chan struct{})
 			return
 		}
 	}
