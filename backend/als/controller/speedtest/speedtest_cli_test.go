@@ -100,10 +100,6 @@ func TestHandleSpeedtestDotNetSpawnFailsWithoutBinary(t *testing.T) {
 		Channel:   make(chan *client.Message, 64),
 		CreatedAt: time.Now(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	session.SetContext(ctx)
-
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set("clientSession", session)
@@ -149,10 +145,6 @@ func TestHandleSpeedtestDotNetSuccess(t *testing.T) {
 		Channel:   make(chan *client.Message, 64),
 		CreatedAt: time.Now(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	session.SetContext(ctx)
-
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set("clientSession", session)
@@ -194,10 +186,6 @@ func TestHandleSpeedtestDotNetWithNodeID(t *testing.T) {
 		Channel:   make(chan *client.Message, 64),
 		CreatedAt: time.Now(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	session.SetContext(ctx)
-
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set("clientSession", session)

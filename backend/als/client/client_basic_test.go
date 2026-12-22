@@ -61,7 +61,6 @@ func TestRemoveClientDoesNotCancelInflightContexts(t *testing.T) {
 	}
 	parent, parentCancel := context.WithCancel(context.Background())
 	defer parentCancel()
-	session.SetContext(parent)
 
 	AddClient("keepalive", session)
 
@@ -191,26 +190,21 @@ func TestRemoveClientNoCancelFunc(t *testing.T) {
 	}
 }
 
-func TestSetContextAndGetContext(t *testing.T) {
+// TestSessionCloseCancelsDerivedContext pins the session lifetime
+// contract: the context derived through GetContext is cancelled when
+// the session is torn down. The session's lifetime is decoupled from
+// the SSE connection, so a dropped connection no longer cancels the
+// work started under the session -- only the session's own teardown
+// does.
+func TestSessionCloseCancelsDerivedContext(t *testing.T) {
 	resetClientMap()
-
-	parent, parentCancel := context.WithCancel(context.Background())
-	defer parentCancel()
 
 	session := &ClientSession{
 		Channel:   make(chan *Message, 1),
 		CreatedAt: time.Now(),
 	}
 
-	// SetContext stores a parent ctx.
-	inner, innerCancel := context.WithCancel(context.Background())
-	defer innerCancel()
-	session.SetContext(inner)
-
-	// GetContext returns a derived ctx. Cancelling inner must
-	// propagate through GetContext's own goroutine into the
-	// derived ctx.
-	derived := session.GetContext(parent)
+	derived := session.GetContext(context.Background())
 
 	select {
 	case <-derived.Done():
@@ -218,13 +212,13 @@ func TestSetContextAndGetContext(t *testing.T) {
 	default:
 	}
 
-	innerCancel()
+	session.Close()
 
 	select {
 	case <-derived.Done():
 		// Good: cancellation propagated.
 	case <-time.After(time.Second):
-		t.Error("GetContext did not cancel its derived ctx when SetContext parent was cancelled")
+		t.Error("GetContext did not cancel its derived ctx when the session was closed")
 	}
 }
 
@@ -235,10 +229,6 @@ func TestGetContextCancelledByRequest(t *testing.T) {
 		Channel:   make(chan *Message, 1),
 		CreatedAt: time.Now(),
 	}
-	// Set a long-lived parent ctx so the c.ctx.Done() branch is
-	// never taken; the request ctx is the one that fires.
-	session.SetContext(context.Background())
-
 	req, reqCancel := context.WithCancel(context.Background())
 	derived := session.GetContext(req)
 
@@ -252,29 +242,27 @@ func TestGetContextCancelledByRequest(t *testing.T) {
 	}
 }
 
-// TestGetContextCancelledByParent covers the c.ctx.Done() branch of
-// the propagation goroutine. We cancel the parent ctx that was
-// passed to SetContext and verify the derived ctx is cancelled too.
-func TestGetContextCancelledByParent(t *testing.T) {
+// TestGetContextCancelledBySessionTeardown covers the session
+// lifetime branch of the propagation goroutine: tearing the session
+// down (which is what happens when the grace window elapses) cancels
+// the derived ctx.
+func TestGetContextCancelledBySessionTeardown(t *testing.T) {
 	resetClientMap()
-
-	parent, parentCancel := context.WithCancel(context.Background())
 
 	session := &ClientSession{
 		Channel:   make(chan *Message, 1),
 		CreatedAt: time.Now(),
 	}
-	session.SetContext(parent)
 
 	derived := session.GetContext(context.Background())
 
-	parentCancel()
+	session.Close()
 
 	select {
 	case <-derived.Done():
 		// Good.
 	case <-time.After(time.Second):
-		t.Error("derived ctx did not cancel when parent ctx was cancelled")
+		t.Error("derived ctx did not cancel when the session was torn down")
 	}
 }
 
@@ -371,15 +359,12 @@ func TestSessionFromContextRejectsRelatedTypes(t *testing.T) {
 	}
 }
 
-// TestGetContextTerminatesOnParentCancel is the B3 regression guard.
-// The session stores a parent context via SetContext; GetContext
-// derives a new ctx and starts a goroutine that watches BOTH the
-// parent and the new ctx. When the parent is cancelled (which is
-// the dominant path -- session lifecycle), the derived ctx must
-// also be cancelled. The previous design (a single per-session
-// cancelFunc field) leaked goroutines when the parent was the
-// trigger; this test pins the new contract.
-func TestGetContextTerminatesOnParentCancel(t *testing.T) {
+// TestGetContextTerminatesOnSessionTeardown is the regression guard
+// for the watcher goroutine's lifetime. GetContext derives a new ctx
+// and starts a goroutine that watches the session's Done channel and
+// the derived ctx. When the session is torn down, the derived ctx
+// must be cancelled and the watcher must return.
+func TestGetContextTerminatesOnSessionTeardown(t *testing.T) {
 	resetClientMap()
 
 	session := &ClientSession{
@@ -387,35 +372,31 @@ func TestGetContextTerminatesOnParentCancel(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 
-	parent, parentCancel := context.WithCancel(context.Background())
-	session.SetContext(parent)
-
-	// requestCtx is independent of parent -- it stays alive
-	// throughout the test, so the only path to ctx.Done() is via
-	// the parent watch.
+	// The request ctx stays alive throughout the test, so the only
+	// path to ctx.Done() is via the session's Done channel.
 	derived := session.GetContext(context.Background())
 
 	select {
 	case <-derived.Done():
-		t.Fatal("derived ctx already cancelled before parent cancel")
+		t.Fatal("derived ctx already cancelled before the session teardown")
 	default:
 	}
 
-	parentCancel()
+	session.Close()
 
 	select {
 	case <-derived.Done():
-		// Good: the watcher goroutine observed parent.Done()
-		// and called cancel() on the derived ctx.
+		// Good: the watcher goroutine observed the session's Done
+		// channel and called cancel() on the derived ctx.
 	case <-time.After(time.Second):
-		t.Fatal("derived ctx not cancelled within 1s of parent cancel")
+		t.Fatal("derived ctx not cancelled within 1s of the session teardown")
 	}
 }
 
-// TestGetContextTerminatesOnRequestCancel covers the other half of
-// B3: when the *caller's* request context is cancelled, the derived
-// ctx must also be cancelled. Together with
-// TestGetContextTerminatesOnParentCancel this proves the watcher
+// TestGetContextTerminatesOnRequestCancel covers the request-context
+// branch: when the *caller's* request context is cancelled, the
+// derived ctx must also be cancelled. Together with
+// TestGetContextTerminatesOnSessionTeardown this proves the watcher
 // goroutine terminates on either trigger.
 func TestGetContextTerminatesOnRequestCancel(t *testing.T) {
 	resetClientMap()
@@ -424,10 +405,6 @@ func TestGetContextTerminatesOnRequestCancel(t *testing.T) {
 		Channel:   make(chan *Message, 1),
 		CreatedAt: time.Now(),
 	}
-
-	// parent stays alive throughout -- we are testing the
-	// request-context branch only.
-	session.SetContext(context.Background())
 
 	requestCtx, requestCancel := context.WithCancel(context.Background())
 	derived := session.GetContext(requestCtx)

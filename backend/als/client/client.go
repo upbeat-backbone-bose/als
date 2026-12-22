@@ -13,6 +13,24 @@ var (
 	Clients   = make(map[string]*ClientSession)
 )
 
+// StaleGrace is the window during which a session whose SSE connection
+// has been dropped is kept alive, so that a client which reconnects
+// (the browser's EventSource auto-reconnect) can resume the very same
+// session -- and with it the long-running work that was started under
+// that session. When the window elapses without a reconnect, the
+// session is torn down: the contexts derived from it are cancelled and
+// the session is removed from the global map.
+//
+// The production value is 60s; tests shorten it to exercise the
+// teardown path.
+var StaleGrace = 60 * time.Second
+
+// leaseHandoverTimeout bounds how long Attach waits for the previous
+// connection to release the shared message channel before it proceeds
+// anyway. It only matters if the old handler is stuck in a blocking
+// socket write; the session stays alive either way.
+const leaseHandoverTimeout = 5 * time.Second
+
 // ClientsMu exposes the package-internal mutex to tests in other
 // packages that need to seed/inspect Clients without racing. Production
 // code should use the higher-level helpers (AddClient, GetClient,
@@ -24,81 +42,235 @@ type Message struct {
 	Content string
 }
 
+// Lease represents one SSE connection attached to a session. The
+// session outlives its connections: a reconnecting client takes over
+// the lease of the previous connection (which is told to step down)
+// while the session itself -- and the work running under it -- stays
+// untouched.
+type Lease struct {
+	takeover     chan struct{}
+	released     chan struct{}
+	takeoverOnce sync.Once
+	releaseOnce  sync.Once
+}
+
+// Takeover returns a channel that is closed when a newer connection
+// takes this lease over. The holder of the lease must stop using the
+// session's message channel once this channel is closed.
+func (l *Lease) Takeover() <-chan struct{} {
+	return l.takeover
+}
+
+// Release reports that the holder of the lease has stopped using the
+// session (its handler returned). A newer connection waits for this
+// signal before it starts reading from the shared channel, so that two
+// connections never consume the same messages.
+func (l *Lease) Release() {
+	l.releaseOnce.Do(func() { close(l.released) })
+}
+
+func (l *Lease) supersede() {
+	l.takeoverOnce.Do(func() { close(l.takeover) })
+}
+
+// ClientSession is the server-side identity of one client. It is
+// deliberately decoupled from the SSE connection that carries its
+// events: the session (and the long-running work started under it)
+// survives a dropped connection and a resume reconnect.
 type ClientSession struct {
+	// Channel carries the server-side events to the connected client.
+	// It is shared by every connection attached to this session.
 	Channel chan *Message
-	ctx     context.Context
-	// done is closed by Close to signal the session's consumers
-	// (the SSE handler, the timer broadcast loop) that the
-	// session has been taken over or torn down. It is a distinct
-	// mechanism from ctx so the resume path can stop the old SSE
-	// handler without touching the ctx chain that other request
-	// handlers depend on. Lazily initialised by ensureDone so the
-	// existing "struct literal + AddClient" call sites keep
-	// working without changes.
+
+	// CreatedAt is the moment the session was created. It is refreshed
+	// on every attach, so a session that keeps reconnecting is not
+	// mistaken for an expired one by the cleanup sweep.
+	CreatedAt time.Time
+
+	mu    sync.Mutex
+	id    string
+	lease *Lease
+	timer *time.Timer
+
+	// done is closed by Close to signal that the session has been torn
+	// down. It is the session's lifetime signal: every context derived
+	// through GetContext is cancelled when it is closed.
 	done      chan struct{}
 	initOnce  sync.Once
 	closeOnce sync.Once
-	CreatedAt time.Time
 }
 
-func (c *ClientSession) SetContext(ctx context.Context) {
-	c.ctx = ctx
+// NewSession creates a session with the standard channel capacity.
+func NewSession() *ClientSession {
+	return &ClientSession{
+		Channel:   make(chan *Message, 64),
+		CreatedAt: time.Now(),
+	}
 }
 
 // ensureDone lazily creates the done channel. Idempotent and safe
-// under concurrent first-callers thanks to initOnce.
+// under concurrent first-callers thanks to initOnce. It keeps the
+// "struct literal + AddClient" call sites working without changes.
 func (c *ClientSession) ensureDone() {
 	c.initOnce.Do(func() {
 		c.done = make(chan struct{})
 	})
 }
 
-// Done returns a channel that is closed by Close. Consumers (the
-// SSE handler in particular) select on it to break out of their
-// read loop when the session has been taken over by a resume or
-// otherwise torn down. The returned channel is never closed twice
-// and is always non-nil after the first call.
+// Done returns a channel that is closed when the session is torn down.
+// Consumers (the SSE handler in particular) select on it to break out
+// of their read loop when the session no longer exists.
 func (c *ClientSession) Done() <-chan struct{} {
 	c.ensureDone()
 	return c.done
 }
 
-// Close signals that the session should be torn down. Subsequent
-// calls are no-ops. This is the resume path's lever: the new
-// /session handler calls Close on the old ClientSession, the old
-// SSE handler observes it via Done(), and exits its select loop.
-// The old handler's defer still runs but uses IsCurrent to avoid
-// removing the freshly-installed replacement entry from the map.
+// IsClosed reports whether the session has already been torn down.
+func (c *ClientSession) IsClosed() bool {
+	select {
+	case <-c.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// Attach registers a new connection with the session and returns its
+// lease. The previous connection (if any) is told to step down and is
+// waited for, so that only one connection reads from the shared
+// channel at a time.
+//
+// Attach returns nil when the session has already been torn down; the
+// caller must then start a fresh session.
+func (c *ClientSession) Attach() *Lease {
+	c.ensureDone()
+
+	lease := &Lease{
+		takeover: make(chan struct{}),
+		released: make(chan struct{}),
+	}
+
+	c.mu.Lock()
+	if c.IsClosed() {
+		c.mu.Unlock()
+		return nil
+	}
+	prev := c.lease
+	c.lease = lease
+	c.CreatedAt = time.Now()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.mu.Unlock()
+
+	if prev != nil {
+		prev.supersede()
+		// Wait for the previous handler to stop reading from the
+		// shared channel before this connection starts.
+		select {
+		case <-prev.released:
+		case <-time.After(leaseHandoverTimeout):
+		}
+	}
+	return lease
+}
+
+// Detach reports that the connection holding the lease has ended. When
+// the lease is still the session's current one, the session enters the
+// grace window: if no new connection attaches within StaleGrace, the
+// session is torn down (in-flight work is cancelled and the session
+// leaves the global map). A lease that has been superseded is ignored
+// -- the session belongs to the newer connection by then.
+func (c *ClientSession) Detach(lease *Lease) {
+	if lease == nil {
+		return
+	}
+
+	c.mu.Lock()
+	if c.lease != lease {
+		c.mu.Unlock()
+		return
+	}
+	c.lease = nil
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	grace := StaleGrace
+	c.timer = time.AfterFunc(grace, func() { c.teardown() })
+	c.mu.Unlock()
+}
+
+// teardown destroys the session: it cancels every context derived from
+// it and removes it from the global map. It is a no-op when a new
+// connection attached in the meantime.
+func (c *ClientSession) teardown() {
+	c.mu.Lock()
+	if c.lease != nil {
+		// A new connection took over while the grace timer was
+		// running -- keep the session alive.
+		c.mu.Unlock()
+		return
+	}
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	id := c.id
+	c.mu.Unlock()
+
+	c.Close()
+
+	if id == "" {
+		return
+	}
+	clientsMu.Lock()
+	if Clients[id] == c {
+		delete(Clients, id)
+	}
+	clientsMu.Unlock()
+}
+
+// Close tears the session down: the Done channel is closed, which
+// cancels every context derived through GetContext. Subsequent calls
+// are no-ops.
 func (c *ClientSession) Close() {
 	c.ensureDone()
 	c.closeOnce.Do(func() { close(c.done) })
+
+	c.mu.Lock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.mu.Unlock()
 }
 
 // GetContext returns a derived context that is cancelled when either
-// the parent context (requestCtx) or the session's parent context
-// (set via SetContext) is cancelled. Each call returns an independent
-// context with its own cancellation goroutine -- callers MUST defer
-// the returned cancel to release the goroutine promptly.
+// the caller's request context is cancelled or the session is torn
+// down. Each call returns an independent context with its own
+// cancellation goroutine -- callers MUST defer the returned cancel to
+// release the goroutine promptly.
+//
+// The session's lifetime is deliberately NOT tied to the SSE
+// connection: a dropped connection does not cancel the work started
+// under this session, so a reconnecting client can pick it up again.
 func (c *ClientSession) GetContext(requestCtx context.Context) context.Context {
 	ctx, cancel := context.WithCancel(requestCtx)
+	done := c.Done()
 	go func() {
-		// Local references: c.ctx may be reassigned by SetContext
-		// concurrently, so we capture the current parent here.
-		parent := c.ctx
-		var parentDone <-chan struct{}
-		if parent != nil {
-			parentDone = parent.Done()
-		}
 		select {
-		case <-parentDone:
+		case <-done:
 			cancel()
 		case <-ctx.Done():
-			cancel()
 		}
 	}()
 	return ctx
 }
 
+// TrySend delivers a message to the connected client without blocking.
+// It reports false when the session's channel is full.
 func (c *ClientSession) TrySend(msg *Message) bool {
 	select {
 	case c.Channel <- msg:
@@ -118,18 +290,20 @@ func SessionFromContext(v any) (*ClientSession, bool) {
 	return s, ok
 }
 
+// AddClient installs the session under id and records the id on the
+// session so that a later teardown can remove it from the map again.
 func AddClient(id string, session *ClientSession) {
 	clientsMu.Lock()
 	defer clientsMu.Unlock()
 	Clients[id] = session
+
+	session.mu.Lock()
+	session.id = id
+	session.mu.Unlock()
 }
 
 // IsCurrent reports whether the entry stored under id is the same
-// pointer as s. The resume path uses this to let a stale SSE
-// handler's defer skip RemoveClient: after the resume replaces the
-// map entry, the old handler's clientSession pointer is no longer
-// the one the map points at, so IsCurrent returns false and the
-// old handler leaves the new entry in place.
+// pointer as s.
 func IsCurrent(id string, s *ClientSession) bool {
 	clientsMu.RLock()
 	defer clientsMu.RUnlock()
@@ -140,10 +314,19 @@ func GetClient(id string) (*ClientSession, bool) {
 	clientsMu.RLock()
 	defer clientsMu.RUnlock()
 	session, ok := Clients[id]
-	if ok && time.Since(session.CreatedAt) > sessionExpireDuration {
+	if ok && session.expired() {
 		return nil, false
 	}
 	return session, ok
+}
+
+// expired reports whether the session is older than the expiry
+// window. Access to CreatedAt is guarded by the session's own mutex
+// because Attach refreshes it.
+func (c *ClientSession) expired() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Since(c.CreatedAt) > sessionExpireDuration
 }
 
 // RemoveClient deletes the session from the global map. It does NOT
@@ -170,17 +353,17 @@ func RemoveAllClients() {
 }
 
 // RemoveExpiredClients deletes sessions older than sessionExpireDuration
-// from the global map. As with RemoveClient, it does not cancel any
-// in-flight contexts -- the original callers own those.
+// from the global map and tears them down, so that the work running
+// under an abandoned session does not outlive it.
 func RemoveExpiredClients() int {
 	clientsMu.Lock()
 	defer clientsMu.Unlock()
-	expired := time.Now().Add(-sessionExpireDuration)
 	removed := 0
 	for id, session := range Clients {
-		if session.CreatedAt.Before(expired) {
+		if session.expired() {
 			delete(Clients, id)
 			removed++
+			session.Close()
 		}
 	}
 	return removed

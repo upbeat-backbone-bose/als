@@ -26,6 +26,24 @@ func stubConfigGetter(t *testing.T, cfg *config.ALSConfig) {
 	t.Cleanup(func() { configGetter = prev })
 }
 
+// resetSessions isolates a test from the sessions left behind by other
+// tests: a disconnected session survives for the grace window, so the
+// global map is not empty between tests.
+func resetSessions(t *testing.T) {
+	t.Helper()
+	client.RemoveAllClients()
+	t.Cleanup(client.RemoveAllClients)
+}
+
+// shortenGrace shortens the session grace window so a test can observe
+// the teardown without waiting a minute.
+func shortenGrace(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := client.StaleGrace
+	client.StaleGrace = d
+	t.Cleanup(func() { client.StaleGrace = prev })
+}
+
 func TestHandleSSEConfigEventOmitsInternalFields(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -110,9 +128,16 @@ func TestHandleSSEConfigEventOmitsInternalFields(t *testing.T) {
 	}
 }
 
-func TestHandleRegistersAndRemovesClient(t *testing.T) {
+// TestHandleRegistersSessionAndRemovesAfterGrace pins the session
+// lifetime contract: the session is registered while the connection is
+// live, survives the disconnection for the grace window (so a
+// reconnecting client can resume it), and is removed from the global
+// map once the grace window elapses.
+func TestHandleRegistersSessionAndRemovesAfterGrace(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
+	shortenGrace(t, 50*time.Millisecond)
 
 	router := gin.New()
 	router.GET("/session", Handle)
@@ -136,8 +161,8 @@ func TestHandleRegistersAndRemovesClient(t *testing.T) {
 		return len(client.Clients) > 0
 	})
 
-	// Phase 2: cancel the request, wait for the handler to return, and
-	// verify the session is no longer in the global map (defer fires).
+	// Phase 2: cancel the request and wait for the handler to return.
+	// The session must still be there -- it outlives the connection.
 	parentCancel()
 	select {
 	case <-done:
@@ -145,11 +170,19 @@ func TestHandleRegistersAndRemovesClient(t *testing.T) {
 		t.Fatal("Handle did not exit after ctx cancel")
 	}
 
-	testutil.WaitFor(t, time.Second, "session removed", func() bool {
+	client.ClientsMu().RLock()
+	n := len(client.Clients)
+	client.ClientsMu().RUnlock()
+	if n != 1 {
+		t.Fatalf("sessions in map = %d; want 1 (the session must survive the disconnect)", n)
+	}
+
+	// Phase 3: after the grace window the session is torn down and
+	// removed from the map.
+	testutil.WaitFor(t, 2*time.Second, "session removed after grace", func() bool {
 		client.ClientsMu().RLock()
-		n := len(client.Clients)
-		client.ClientsMu().RUnlock()
-		return n == 0
+		defer client.ClientsMu().RUnlock()
+		return len(client.Clients) == 0
 	})
 
 	if !strings.Contains(bodyBuf.String(), "event:SessionId") {
@@ -163,6 +196,7 @@ func TestHandleRegistersAndRemovesClient(t *testing.T) {
 func TestHandleStreamsCustomEvent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
 
 	router := gin.New()
 	router.GET("/session", Handle)
@@ -228,6 +262,7 @@ func TestHandleStreamsCustomEvent(t *testing.T) {
 func TestHandleExitsWhenChannelCloses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
 
 	r := gin.New()
 	r.GET("/session", Handle)
@@ -420,15 +455,14 @@ func TestHandleStreamsKeepaliveCommentFrames(t *testing.T) {
 
 // TestHandleResumeReusesSession verifies the resume path: a /session
 // request carrying ?resume=<id> for a still-live session must reuse
-// that id (not mint a new UUID) and install a fresh ClientSession
-// entry in the global map. The old SSE handler must exit via the
-// ClientSession.Done() signal triggered by the resume's Close();
-// the IsCurrent guard in the first handler's defer must then skip
-// RemoveClient so the replacement entry the second handler installs
-// is not yanked out from under it.
+// that id AND the very same session object -- same message channel,
+// same lifetime. The old SSE handler is told to step down through the
+// lease takeover; the session itself (and the work running under it)
+// stays untouched.
 func TestHandleResumeReusesSession(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
 
 	// Short keepalive so the handlers actually unblock in test
 	// time without us sleeping for the full 15s production value.
@@ -465,6 +499,16 @@ func TestHandleResumeReusesSession(t *testing.T) {
 		<-firstDone
 		t.Fatalf("first /session never emitted SessionId; body=%q", firstBody.String())
 	}
+
+	client.ClientsMu().RLock()
+	firstEntry := client.Clients[firstSessionID]
+	client.ClientsMu().RUnlock()
+	if firstEntry == nil {
+		firstCancel()
+		<-firstDone
+		t.Fatalf("Clients[%q] missing after the first /session", firstSessionID)
+	}
+	firstChannel := firstEntry.Channel
 
 	// --- 2nd connection: ?resume=<originalID>.
 	secondBody := &threadSafeBuffer{}
@@ -509,40 +553,211 @@ func TestHandleResumeReusesSession(t *testing.T) {
 		t.Errorf("resume minted a new session id: first=%q second=%q; want equal", firstSessionID, secondSessionID)
 	}
 
-	// The replacement entry must still be in the map. If the
-	// first handler's defer had removed it (IsCurrent guard
-	// broken), this lookup would miss and subsequent requests
-	// using this session id would all 400.
+	// The map must still hold the session -- and it must be the very
+	// same object the first connection used, so that the work running
+	// under it keeps its channel.
 	client.ClientsMu().RLock()
 	entry, ok := client.Clients[firstSessionID]
 	client.ClientsMu().RUnlock()
 	if !ok {
 		secondCancel()
 		<-secondDone
-		t.Fatalf("Clients[%q] missing after resume: the replacement entry was not preserved (IsCurrent guard likely broken)", firstSessionID)
+		t.Fatalf("Clients[%q] missing after resume: the session entry was not preserved", firstSessionID)
 	}
-	if !client.IsCurrent(firstSessionID, entry) {
+	if entry != firstEntry {
 		secondCancel()
 		<-secondDone
-		t.Errorf("IsCurrent returned false for the live entry; IsCurrent guard is broken")
+		t.Fatalf("resume replaced the session object; want the same pointer")
+	}
+	if entry.Channel != firstChannel {
+		secondCancel()
+		<-secondDone
+		t.Errorf("resume replaced the message channel; want the same channel")
 	}
 
-	// Cancel the second request; the second handler exits and its
-	// defer (IsCurrent guard passes, it IS current) removes the
-	// entry. After both handlers are done the map must be empty
-	// for this id.
+	// Cancel the second request; the second handler exits. The
+	// session survives the disconnect (grace window), so the map
+	// entry is expected to be there for now.
 	secondCancel()
 	select {
 	case <-secondDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("second /session handler did not exit on context cancel")
 	}
+}
+
+// TestResumeDoesNotCancelInflightWork is the B-02 regression guard:
+// the resume path must not cancel the work that is running under the
+// session. Before the fix, the resume replaced the session object and
+// cancelled the old SSE request context, which killed every long
+// running operation (iperf3, librespeed upload, shell) the moment the
+// client reconnected.
+func TestResumeDoesNotCancelInflightWork(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	firstBody := &threadSafeBuffer{}
+	firstWriter := &safeResponseRecorder{ResponseRecorder: httptest.NewRecorder(), buf: firstBody}
+	firstCtx, firstCancel := context.WithCancel(context.Background())
+	defer firstCancel()
+
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		router.ServeHTTP(firstWriter, reqWithCtx(firstCtx))
+	}()
+
+	var firstSessionID string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if id := parseSSEEvent(t, firstBody.String(), "SessionId"); id != "" {
+			firstSessionID = id
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if firstSessionID == "" {
+		firstCancel()
+		<-firstDone
+		t.Fatalf("first /session never emitted SessionId; body=%q", firstBody.String())
+	}
 
 	client.ClientsMu().RLock()
-	_, stillThere := client.Clients[firstSessionID]
+	entry := client.Clients[firstSessionID]
 	client.ClientsMu().RUnlock()
-	if stillThere {
-		t.Errorf("Clients[%q] still present after both handlers exited", firstSessionID)
+	if entry == nil {
+		t.Fatalf("Clients[%q] missing after the first /session", firstSessionID)
+	}
+
+	// A long running operation started under this session.
+	workCtx, cancelWork := context.WithCancel(entry.GetContext(context.Background()))
+	defer cancelWork()
+
+	// Reconnect with ?resume=<id>.
+	secondBody := &threadSafeBuffer{}
+	secondWriter := &safeResponseRecorder{ResponseRecorder: httptest.NewRecorder(), buf: secondBody}
+	secondCtx, secondCancel := context.WithCancel(context.Background())
+	defer secondCancel()
+
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		req := httptest.NewRequest(http.MethodGet, "/session?resume="+firstSessionID, http.NoBody).WithContext(secondCtx)
+		router.ServeHTTP(secondWriter, req)
+	}()
+
+	// Give the resumed handler time to take the session over.
+	time.Sleep(200 * time.Millisecond)
+
+	select {
+	case <-workCtx.Done():
+		t.Fatal("resume cancelled the in-flight work context")
+	default:
+		// Good: the long running operation survived the reconnect.
+	}
+
+	secondCancel()
+	select {
+	case <-secondDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second /session handler did not exit on context cancel")
+	}
+}
+
+// TestDisconnectKeepsSessionThenTearsDownAfterGrace pins the grace
+// window: a dropped connection keeps the session (and the work under
+// it) alive; once the window elapses the session is torn down, the
+// in-flight context is cancelled and the session leaves the map.
+func TestDisconnectKeepsSessionThenTearsDownAfterGrace(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
+	shortenGrace(t, 50*time.Millisecond)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	bodyBuf := &threadSafeBuffer{}
+	writer := &safeResponseRecorder{ResponseRecorder: httptest.NewRecorder(), buf: bodyBuf}
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(writer, reqWithCtx(ctx))
+	}()
+
+	var sessionID string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if id := parseSSEEvent(t, bodyBuf.String(), "SessionId"); id != "" {
+			sessionID = id
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sessionID == "" {
+		cancel()
+		<-done
+		t.Fatalf("/session never emitted SessionId; body=%q", bodyBuf.String())
+	}
+
+	client.ClientsMu().RLock()
+	entry := client.Clients[sessionID]
+	client.ClientsMu().RUnlock()
+	if entry == nil {
+		cancel()
+		<-done
+		t.Fatalf("Clients[%q] missing after /session", sessionID)
+	}
+
+	workCtx, cancelWork := context.WithCancel(entry.GetContext(context.Background()))
+	defer cancelWork()
+
+	// Drop the connection.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Handle did not exit after ctx cancel")
+	}
+
+	// The session is still alive right after the disconnect.
+	client.ClientsMu().RLock()
+	_, stillThere := client.Clients[sessionID]
+	client.ClientsMu().RUnlock()
+	if !stillThere {
+		t.Fatal("session was removed immediately after the disconnect; want it kept for the grace window")
+	}
+	select {
+	case <-workCtx.Done():
+		t.Fatal("in-flight work was cancelled by the disconnect; want it kept alive")
+	default:
+	}
+
+	// After the grace window the session is torn down.
+	testutil.WaitFor(t, 2*time.Second, "session torn down after grace", func() bool {
+		client.ClientsMu().RLock()
+		defer client.ClientsMu().RUnlock()
+		_, ok := client.Clients[sessionID]
+		return !ok
+	})
+
+	select {
+	case <-workCtx.Done():
+		// Good: the teardown cancelled the in-flight work.
+	case <-time.After(time.Second):
+		t.Fatal("in-flight work was not cancelled by the session teardown")
 	}
 }
 
