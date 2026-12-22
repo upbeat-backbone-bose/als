@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -85,11 +86,12 @@ func TestRemoveExpiredClients(t *testing.T) {
 }
 
 func TestRemoveExpiredClientsDeletesExpiredSession(t *testing.T) {
-	// RemoveExpiredClients no longer forces cancellation of in-flight
-	// contexts -- the caller that called GetContext owns the cancel.
-	// The session is simply removed from the map. The "InvokesCancel"
-	// suffix in the original test name is misleading; this test pins
-	// the deletion contract only.
+	// RemoveExpiredClients removes the session from the map AND tears
+	// it down, so the work running under the abandoned session does
+	// not outlive it: the teardown cancels the in-flight contexts
+	// derived from that session (see ClientSession.Close). The
+	// cancellation itself is pinned by
+	// TestRemoveExpiredClientsCancelsInFlightContexts.
 	clearClients()
 
 	Clients["expired"] = &ClientSession{
@@ -102,6 +104,57 @@ func TestRemoveExpiredClientsDeletesExpiredSession(t *testing.T) {
 	}
 	if _, ok := Clients["expired"]; ok {
 		t.Error("expired session still in Clients after RemoveExpiredClients")
+	}
+}
+
+// TestRemoveExpiredClientsCancelsInFlightContexts pins the teardown
+// half of the cancellation contract: RemoveExpiredClients removes the
+// expired session from the map AND tears it down, so the work running
+// under that abandoned session is cancelled instead of outliving it.
+func TestRemoveExpiredClientsCancelsInFlightContexts(t *testing.T) {
+	clearClients()
+
+	session := NewSession()
+	// Age the session so that it is expired.
+	session.mu.Lock()
+	session.CreatedAt = time.Now().Add(-25 * time.Hour)
+	session.mu.Unlock()
+	Clients["expired"] = session
+
+	ctx, cancel := session.GetContext(context.Background())
+	defer cancel()
+
+	if removed := RemoveExpiredClients(); removed != 1 {
+		t.Fatalf("removed = %d; want 1", removed)
+	}
+
+	select {
+	case <-ctx.Done():
+		// Good: the teardown cancelled the in-flight context.
+	case <-time.After(time.Second):
+		t.Fatal("the expired session's in-flight context was not cancelled")
+	}
+}
+
+// TestRemoveClientDoesNotCancelInFlightContexts pins the other half of
+// the contract: RemoveClient only drops the map entry. The session
+// teardown (Close) is the only thing that cancels in-flight contexts.
+func TestRemoveClientDoesNotCancelInFlightContexts(t *testing.T) {
+	clearClients()
+
+	session := NewSession()
+	Clients["live"] = session
+
+	ctx, cancel := session.GetContext(context.Background())
+	defer cancel()
+
+	RemoveClient("live")
+
+	select {
+	case <-ctx.Done():
+		t.Fatal("RemoveClient cancelled the in-flight context")
+	case <-time.After(100 * time.Millisecond):
+		// Good: the context is still alive.
 	}
 }
 
