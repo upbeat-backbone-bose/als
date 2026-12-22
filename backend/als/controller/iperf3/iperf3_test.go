@@ -63,13 +63,13 @@ func TestHandleClientDisconnected(t *testing.T) {
 	// branch is unreachable here.
 	full := make(chan *client.Message, 1)
 	full <- &client.Message{Name: "filler"}
-	parentCtx, pcancel := context.WithCancel(context.Background())
-	pcancel()
 	session := &client.ClientSession{
 		Channel:   full,
 		CreatedAt: time.Now(),
 	}
-	session.SetContext(parentCtx)
+	// The session is already torn down, so the context derived from
+	// it is cancelled from the start.
+	session.Close()
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -113,9 +113,6 @@ func TestHandleSpawnsAndFailsWithoutIperf3(t *testing.T) {
 		Channel:   make(chan *client.Message, 4),
 		CreatedAt: time.Now(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	session.SetContext(ctx)
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -171,9 +168,6 @@ func TestHandleEndToEndWithFakeIperf3(t *testing.T) {
 		Channel:   make(chan *client.Message, 4),
 		CreatedAt: time.Now(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	session.SetContext(ctx)
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {

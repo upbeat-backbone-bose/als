@@ -1,7 +1,6 @@
 package session
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -79,48 +78,39 @@ func resolveKeepaliveInterval() time.Duration {
 func Handle(c *gin.Context) {
 	// Resume path: if the client sends ?resume=<sessionId> for a
 	// session that is still live, reuse it instead of minting a new
-	// UUID. This is what keeps long-running operations (Librespeed
-	// upload, IPerf3, shell websockets) alive across the ~30s SSE
-	// reconnects that browsers and intermediate proxies impose on
-	// idle EventSource streams. The old SSE handler is asked to
-	// exit via Close(); its defer uses IsCurrent to avoid removing
-	// the replacement entry that this handler is about to install.
+	// UUID. The session -- and the long-running work started under it
+	// -- outlives the SSE connection: the reconnecting client takes
+	// over the previous connection's lease, while the session object,
+	// its message channel and its in-flight work stay untouched.
 	resumeID := c.Query("resume")
 	var sessionID string
 	var clientSession *client.ClientSession
 	if resumeID != "" {
 		if old, ok := client.GetClient(resumeID); ok {
-			old.Close()
-			client.RemoveClient(resumeID)
-			clientSession = &client.ClientSession{
-				Channel:   make(chan *client.Message, 64),
-				CreatedAt: time.Now(),
-			}
-			client.AddClient(resumeID, clientSession)
+			clientSession = old
 			sessionID = resumeID
 		}
 	}
 	if clientSession == nil {
 		sessionID = uuid.New().String()
-		clientSession = &client.ClientSession{
-			Channel:   make(chan *client.Message, 64),
-			CreatedAt: time.Now(),
-		}
+		clientSession = client.NewSession()
 		client.AddClient(sessionID, clientSession)
 	}
-	ctx, cancel := context.WithCancel(c.Request.Context())
-	clientSession.SetContext(ctx)
-	defer func() {
-		cancel()
-		// Only remove the map entry if we are still the live handler
-		// for this id. The resume path installs a replacement above
-		// before the old handler's defer fires; without this guard
-		// the stale handler would yank the new entry out from under
-		// its replacement.
-		if client.IsCurrent(sessionID, clientSession) {
-			client.RemoveClient(sessionID)
-		}
-	}()
+
+	// Attach the connection to the session. When the session was torn
+	// down concurrently, Attach returns nil and we start a fresh
+	// session under the same id.
+	lease := clientSession.Attach()
+	if lease == nil {
+		clientSession = client.NewSession()
+		client.AddClient(sessionID, clientSession)
+		lease = clientSession.Attach()
+	}
+	// Release runs before Detach (defers are LIFO): the next connection
+	// waits for the release before it reads from the shared channel,
+	// and only then the session may enter its grace window.
+	defer clientSession.Detach(lease)
+	defer lease.Release()
 
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
@@ -155,13 +145,19 @@ func Handle(c *gin.Context) {
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-c.Request.Context().Done():
+			// The client dropped the connection. The session itself
+			// stays alive for the grace window so a reconnect can
+			// resume it; only this connection ends here.
+			return
+		case <-lease.Takeover():
+			// A newer connection took over this session (the resume
+			// path on /session). Drop out so we don't keep emitting
+			// on a writer that the new handler now owns.
 			return
 		case <-clientSession.Done():
-			// Another handler took over this session (the resume
-			// path on /session) or the session was closed by a
-			// higher-level teardown. Drop out so we don't keep
-			// emitting on a writer that the new handler now owns.
+			// The session was torn down (grace window elapsed or a
+			// higher-level teardown). Stop emitting.
 			return
 		case <-keepalive.C:
 			// SSE comment frame ("\n:keepalive\n\n"). Browsers and

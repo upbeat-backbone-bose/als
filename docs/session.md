@@ -2,7 +2,7 @@
 
 **类别**: 核心概念
 
-**最后更新**: 2026-10-22
+**最后更新**: 2026-12-22
 
 ## 1. 概述
 
@@ -33,38 +33,51 @@ ALS 使用基于内存的会话管理机制，用于在无状态 HTTP 环境中�
 ```
 
 **SSE 重连（resume）**:
-`GET /session?resume=<sessionId>` 会**复用已有会话**并保持同一个 session id
-（`backend/als/controller/session/session.go:79` 起的 Resume 路径），前端在 EventSource 断线重连时
-应带上原 session id，避免重复创建会话。前端实现见 [ui.md](./ui.md) 的「8. SSE 连接管理」。
+`GET /session?resume=<sessionId>` 会**复用同一个会话对象**（同一个 `ClientSession`、同一个消息
+channel、同一个生命周期），并保持同一个 session id（`backend/als/controller/session/session.go` 的
+Resume 路径）。旧的 SSE 连接会被"顶替"（lease takeover）并自行退出，但**会话本身与在途的长任务
+不受影响**。前端在 EventSource 断线重连时应带上原 session id，避免重复创建会话。前端实现见
+[ui.md](./ui.md) 的「8. SSE 连接管理」。
+
+**断线与宽限期**:
+会话的生命周期与 SSE 连接**解耦**。连接断开时，会话在 `client.StaleGrace`（默认 60s）宽限期内
+继续存活——期间在途的长任务（iperf3、librespeed 上传、shell）继续运行，客户端重连并带上
+`?resume=<sessionId>` 即可接管回来。宽限期届满仍未重连，会话被拆除（teardown）：在途 ctx 被取消，
+会话从内存 Map 中移除。
 
 **代码实现** (`backend/als/controller/session/session.go`):
 
 ```go
 func Handle(c *gin.Context) {
-    // 1. 生成 UUID
+    // 1. 生成 UUID（或在 ?resume= 时复用已有会话对象）
     uuid := uuid.New().String()
-    
+
     // 2. 创建会话通道
-    channel := make(chan *client.Message, 64)
-    clientSession := &client.ClientSession{
-        Channel:   channel,
-        CreatedAt: time.Now(),
-    }
-    
+    clientSession := client.NewSession()
+
     // 3. 存储会话
     client.AddClient(uuid, clientSession)
-    
-    // 4. 通过 SSE 推送会话 ID
+
+    // 4. 挂载本连接：旧连接被顶替，会话与在途任务不受影响
+    lease := clientSession.Attach()
+    defer clientSession.Detach(lease)
+    defer lease.Release()
+
+    // 5. 通过 SSE 推送会话 ID
     c.SSEvent("SessionId", uuid)
     c.SSEvent("Config", configJson)
     c.SSEvent("InterfaceCache", interfaceCacheJson)
     
-    // 5. 保持 SSE 连接，持续推送消息
+    // 6. 保持 SSE 连接，持续推送消息
     for {
         select {
-        case <-ctx.Done():
+        case <-c.Request.Context().Done():
             return
-        case msg, ok := <-channel:
+        case <-lease.Takeover():
+            return
+        case <-clientSession.Done():
+            return
+        case msg, ok := <-clientSession.Channel:
             c.SSEvent(msg.Name, msg.Content)
         }
     }

@@ -48,9 +48,11 @@ export const useAppStore = defineStore('app', () => {
     // On a reconnect, ask the backend to reuse our existing session
     // id so long-running consumers (Librespeed worker, IPerf3,
     // shell websocket, etc.) keep talking to the same session map
-    // entry. Without `resume` the backend would mint a fresh UUID on
-    // every reconnect (~30s) and any in-flight request against the
-    // old id would start returning 400 "Invalid session".
+    // entry. The backend keeps the very same session object (and the
+    // work running under it) alive across the reconnect. Without
+    // `resume` the backend would mint a fresh UUID on every reconnect
+    // (~30s) and any in-flight request against the old id would
+    // start returning 400 "Invalid session".
     const eventSource = new EventSource(
       sessionId.value ? `./session?resume=${sessionId.value}` : './session'
     )
