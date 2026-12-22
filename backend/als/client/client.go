@@ -297,6 +297,13 @@ func (c *ClientSession) TrySend(msg *Message) bool {
 // connection can deliver it. It is used when a connection takes a
 // message from the channel just as its lease is superseded: delivering
 // it from a connection the client already replaced would lose it.
+//
+// The message goes to the tail of the channel, so it can be delivered
+// after the events that were already queued behind it: a Ping handed
+// back after a queued PingEnd reaches the browser in the wrong order.
+// The event is not lost -- that is the property this call protects --
+// but a strictly ordered stream would need a per-session message
+// queue with sequence numbers instead of a plain channel.
 func (c *ClientSession) HandBack(msg *Message) {
 	select {
 	case c.Channel <- msg:
@@ -357,11 +364,15 @@ func (c *ClientSession) expired() bool {
 }
 
 // RemoveClient deletes the session from the global map. It does NOT
-// cancel any in-flight contexts derived from this session -- the
-// caller that called GetContext owns the returned context and is
-// expected to defer its cancel. Forcing cancellation here would
-// cause goroutine leaks in the legitimate concurrent-call pattern
-// (ping and iperf3 both call GetContext multiple times per request).
+// cancel any in-flight contexts derived from this session: the caller
+// that called GetContext owns the returned context and is expected to
+// defer its cancel.
+//
+// The session teardown is a separate step (see ClientSession.Close):
+// it is triggered by the grace timer or by RemoveExpiredClients, and
+// it is the only thing that cancels the in-flight contexts of a
+// session. RemoveClient just drops the map entry -- a session that is
+// still referenced by a live connection keeps working.
 func RemoveClient(id string) {
 	clientsMu.Lock()
 	defer clientsMu.Unlock()

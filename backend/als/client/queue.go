@@ -109,6 +109,10 @@ func WaitForHandlerParked(timeout time.Duration) bool {
 // ResetQueueForTest is a test-only helper that cancels any pending
 // entries and clears the queue slice plus drains the wakeup
 // channel. It is safe to call from any package's _test.go.
+//
+// It also re-opens the queue: ShutdownQueue closes queueShutdown for
+// good, and without this reset every later WaitQueue would return
+// immediately -- no entry would ever be queued again.
 func ResetQueueForTest() {
 	ShutdownQueue()
 	queueLock.Lock()
@@ -118,6 +122,9 @@ func ResetQueueForTest() {
 		select {
 		case <-queueWakeup:
 		default:
+			// The queue is drained: re-open it and return.
+			queueShutdownOnce = sync.Once{}
+			queueShutdown = make(chan struct{})
 			return
 		}
 	}
