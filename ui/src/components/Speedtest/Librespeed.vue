@@ -108,12 +108,17 @@ const stopWorker = () => {
   }
 }
 
-const startOrStopSpeedtest = (force = false) => {
+// startOrStopSpeedtest runs or stops the test.
+//
+// `reset` decides whether the displayed values are cleared on the stop
+// path: the button passes true (a user-pressed stop starts over), the
+// natural completion passes false (the final results stay visible).
+const startOrStopSpeedtest = (reset = false) => {
   if (workerInstance != null) {
     // Stop path: tear down the worker and the 200ms status ticker
     // before clearing our handles.
     stopWorker()
-    if (force) {
+    if (reset) {
       uploadText.value = '...'
       downloadText.value = '...'
       pingText.value = '...'
@@ -289,7 +294,7 @@ onUnmounted(() => {
     </n-grid>
   </div>
   <n-space justify="space-evenly">
-    <n-button size="large" @click="startOrStopSpeedtest" class="mt-2.5">
+    <n-button size="large" @click="startOrStopSpeedtest(true)" class="mt-2.5">
       <template v-if="working">
         <n-spin size="small" class="mr-2.5" />{{ $t('librespeed_stop') }}
       </template>
