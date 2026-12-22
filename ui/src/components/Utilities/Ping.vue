@@ -47,13 +47,35 @@ const handlePingMessage = (e) => {
   list.splice(insertAt, 0, record)
 }
 
+// The unsubscribe handles of the SSE subscriptions. They are held
+// here (instead of calling source.removeEventListener directly) so the
+// subscription survives an SSE reconnect: the store re-wires the
+// handler onto the new connection.
+let unsubscribePing = null
+let unsubscribePingEnd = null
+
+const subscribePingEvents = () => {
+  unsubscribePing = appStore.onEvent('Ping', handlePingMessage)
+  unsubscribePingEnd = appStore.onEvent('PingEnd', handlePingEnd)
+}
+
+const unsubscribePingEvents = () => {
+  if (unsubscribePing) {
+    unsubscribePing()
+    unsubscribePing = null
+  }
+  if (unsubscribePingEnd) {
+    unsubscribePingEnd()
+    unsubscribePingEnd = null
+  }
+}
+
 const handlePingEnd = () => {
   // Backend signals natural completion of the ping run. Tear the
   // listener down and flip the button back to "Ping" without
   // touching abortController -- the fetch already returned 200 long
   // ago, so there's nothing to cancel.
-  appStore.source.removeEventListener('Ping', handlePingMessage)
-  appStore.source.removeEventListener('PingEnd', handlePingEnd)
+  unsubscribePingEvents()
   working.value = false
 }
 
@@ -62,8 +84,7 @@ onUnmounted(() => {
 })
 
 const stopPing = () => {
-  appStore.source.removeEventListener('Ping', handlePingMessage)
-  appStore.source.removeEventListener('PingEnd', handlePingEnd)
+  unsubscribePingEvents()
   // Only abort the in-flight request when the user actually asked
   // to stop (or we're unmounting). On natural completion handlePingEnd
   // runs first and we never get here; the request has long since
@@ -81,8 +102,7 @@ const ping = async () => {
   records.value = []
   seenKeys.value = new Set()
   working.value = true
-  appStore.source.addEventListener('Ping', handlePingMessage)
-  appStore.source.addEventListener('PingEnd', handlePingEnd)
+  subscribePingEvents()
   try {
     await appStore.requestMethod('ping', { ip: host.value }, abortController.signal)
   } catch {}

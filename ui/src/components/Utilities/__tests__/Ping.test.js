@@ -199,6 +199,44 @@ describe('Ping.vue (SSE)', () => {
     inflight.resolve()
   })
 
+  // B-01/N-1: the component subscribed to the SSE events on the
+  // EventSource object that was current at subscription time. The store
+  // replaces that object on every reconnect, so after the first
+  // reconnect the component never received another event -- the table
+  // stayed empty and the PingEnd never arrived (the button stayed
+  // stuck in the "Stop" state).
+  it('still receives Ping events after the SSE connection reconnected', async () => {
+    vi.useFakeTimers()
+    const wrapper = createWrapper()
+    const inflight = startInFlightPing()
+    await wrapper.find('input').setValue('1.1.1.1')
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+
+    const store = useAppStore()
+    const first = store.source
+
+    // The connection drops and the store reconnects 1s later.
+    first.triggerError()
+    vi.advanceTimersByTime(1000)
+    expect(store.source).not.toBe(first)
+
+    store.source.dispatchEvent(
+      'Ping',
+      JSON.stringify({ seq: 1, from: '1.1.1.1', ttl: 64, latency: 2000000, is_timeout: false })
+    )
+    await flushPromises()
+
+    // Assert on the rendered table row, not on the host string: the
+    // input already contains '1.1.1.1', so that alone would pass even
+    // if the event never arrived.
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.html()).toContain('2.00 ms')
+
+    inflight.resolve()
+    await flushPromises()
+  })
+
   // B-08: the row key was built from a field the record does not have
   // ('record.from'), so every row got the key '<seq>-undefined' and
   // two replies of the same sequence collided. The dedup key uses the

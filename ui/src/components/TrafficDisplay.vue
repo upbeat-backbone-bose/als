@@ -214,14 +214,27 @@ watch(locale, () => {
   }
 })
 
+// The unsubscribe handles of the SSE subscriptions. They are held here
+// (instead of calling source.removeEventListener directly) so the
+// subscription survives an SSE reconnect: the store re-wires the
+// handler onto the new connection.
+let unsubscribeCache = null
+let unsubscribeTraffic = null
+
 onMounted(() => {
-  appStore.source.addEventListener('InterfaceCache', handleCache)
-  appStore.source.addEventListener('InterfaceTraffic', handleTrafficUpdate)
+  unsubscribeCache = appStore.onEvent('InterfaceCache', handleCache)
+  unsubscribeTraffic = appStore.onEvent('InterfaceTraffic', handleTrafficUpdate)
 })
 
 onUnmounted(() => {
-  appStore.source.removeEventListener('InterfaceCache', handleCache)
-  appStore.source.removeEventListener('InterfaceTraffic', handleTrafficUpdate)
+  if (unsubscribeCache) {
+    unsubscribeCache()
+    unsubscribeCache = null
+  }
+  if (unsubscribeTraffic) {
+    unsubscribeTraffic()
+    unsubscribeTraffic = null
+  }
 })
 </script>
 

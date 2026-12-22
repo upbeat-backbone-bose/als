@@ -76,9 +76,18 @@ const handleMessage = (e) => {
   }
 }
 
+// The unsubscribe handle of the SSE subscription. It is held here
+// (instead of calling source.removeEventListener directly) so the
+// subscription survives an SSE reconnect: the store re-wires the
+// handler onto the new connection.
+let unsubscribeStream = null
+
 const stopTest = () => {
   abortController.abort('')
-  appStore.source.removeEventListener('SpeedtestStream', handleMessage)
+  if (unsubscribeStream) {
+    unsubscribeStream()
+    unsubscribeStream = null
+  }
   isSpeedtest.value = false
 }
 
@@ -104,7 +113,7 @@ const speedtest = async () => {
       pos: ''
     }
   }
-  appStore.source.addEventListener('SpeedtestStream', handleMessage)
+  unsubscribeStream = appStore.onEvent('SpeedtestStream', handleMessage)
   try {
     await appStore.requestMethod(
       'speedtest_dot_net',
@@ -112,7 +121,10 @@ const speedtest = async () => {
       abortController.signal
     )
   } catch {}
-  appStore.source.removeEventListener('SpeedtestStream', handleMessage)
+  if (unsubscribeStream) {
+    unsubscribeStream()
+    unsubscribeStream = null
+  }
   working.value = false
 }
 

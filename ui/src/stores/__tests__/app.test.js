@@ -196,6 +196,70 @@ describe('useAppStore', () => {
     expect(store.source).toBeInstanceOf(global.EventSource)
     expect(store.connecting).toBe(false)
   })
+  // ---------- onEvent (reconnect-safe subscriptions) ----------
+
+  it('onEvent delivers the event to the registered handler', () => {
+    const store = useAppStore()
+    const handler = vi.fn()
+    store.onEvent('Ping', handler)
+
+    store.source.dispatchEvent('Ping', 'payload')
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(handler.mock.calls[0][0].data).toBe('payload')
+  })
+
+  it('onEvent keeps delivering after a reconnect', () => {
+    // Regression guard: the store replaces the EventSource object on
+    // every reconnect. A handler that was attached to the old object
+    // would never see another event -- the Ping table stayed empty
+    // and the PingEnd that ends the run never arrived.
+    vi.useFakeTimers()
+    const store = useAppStore()
+    const handler = vi.fn()
+    store.onEvent('Ping', handler)
+
+    const first = store.source
+    first.triggerError()
+    vi.advanceTimersByTime(1000)
+
+    expect(store.source).not.toBe(first)
+    store.source.dispatchEvent('Ping', 'after-reconnect')
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(handler.mock.calls[0][0].data).toBe('after-reconnect')
+  })
+
+  it('onEvent unsubscribe stops the delivery and detaches the dispatcher', () => {
+    const store = useAppStore()
+    const handler = vi.fn()
+    const unsubscribe = store.onEvent('Ping', handler)
+
+    expect(store.source._listeners['Ping']).toHaveLength(1)
+
+    unsubscribe()
+
+    expect(store.source._listeners['Ping'] ?? []).toHaveLength(0)
+    store.source.dispatchEvent('Ping', 'ignored')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('onEvent unsubscribe after a reconnect still detaches the dispatcher', () => {
+    vi.useFakeTimers()
+    const store = useAppStore()
+    const handler = vi.fn()
+    const unsubscribe = store.onEvent('Ping', handler)
+
+    store.source.triggerError()
+    vi.advanceTimersByTime(1000)
+
+    unsubscribe()
+
+    expect(store.source._listeners['Ping'] ?? []).toHaveLength(0)
+    store.source.dispatchEvent('Ping', 'ignored')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   // ---------- requestMethod ----------
 
   it('requestMethod resolves on success payload', async () => {

@@ -20,6 +20,21 @@ export const useAppStore = defineStore('app', () => {
   const memoryUsage = ref()
   let timer = ''
 
+  // SSE subscription registry.
+  //
+  // The store owns the EventSource, and a reconnect replaces that
+  // object: the old connection is closed and a new EventSource is
+  // created. Components that had called `source.addEventListener()`
+  // directly kept their listeners on the *old* object, so after the
+  // first reconnect they never saw another event -- the Ping table
+  // stayed empty and the PingEnd that ends the run never arrived.
+  //
+  // Components therefore subscribe through `onEvent(name, handler)`.
+  // The store keeps the handlers and re-wires them onto every new
+  // connection, so a reconnect is transparent to them.
+  const listeners = new Map()
+  const dispatchers = new Map()
+
   const handleResize = () => {
     let width = window.innerWidth
     if (width > 800) {
@@ -36,6 +51,56 @@ export const useAppStore = defineStore('app', () => {
     setTimeout(() => {
       setupEventSource()
     }, 1000)
+  }
+
+  // wireEvent attaches the dispatcher of an event name to the given
+  // connection. The dispatcher fans the event out to every registered
+  // handler.
+  const wireEvent = (eventSource, name) => {
+    if (dispatchers.has(name)) return
+    const dispatcher = (e) => {
+      const handlers = listeners.get(name)
+      if (!handlers) return
+      // Copy first: a handler may unsubscribe itself while running.
+      for (const handler of [...handlers]) handler(e)
+    }
+    dispatchers.set(name, dispatcher)
+    eventSource.addEventListener(name, dispatcher)
+  }
+
+  // unwireEvent detaches the dispatcher of an event name from the
+  // current connection.
+  const unwireEvent = (name) => {
+    const dispatcher = dispatchers.get(name)
+    if (!dispatcher) return
+    if (source.value) {
+      source.value.removeEventListener(name, dispatcher)
+    }
+    dispatchers.delete(name)
+  }
+
+  // onEvent subscribes to an SSE event and returns the unsubscribe
+  // function. The subscription survives a reconnect: the store re-wires
+  // the handler onto the new connection.
+  const onEvent = (name, handler) => {
+    let handlers = listeners.get(name)
+    if (!handlers) {
+      handlers = new Set()
+      listeners.set(name, handlers)
+    }
+    handlers.add(handler)
+    if (source.value) {
+      wireEvent(source.value, name)
+    }
+    return () => {
+      const current = listeners.get(name)
+      if (!current) return
+      current.delete(handler)
+      if (current.size === 0) {
+        listeners.delete(name)
+        unwireEvent(name)
+      }
+    }
   }
 
   const setupEventSource = () => {
@@ -56,6 +121,18 @@ export const useAppStore = defineStore('app', () => {
     const eventSource = new EventSource(
       sessionId.value ? `./session?resume=${sessionId.value}` : './session'
     )
+    // Publish the new connection before wiring: a component that
+    // subscribes from here on must attach to the new object.
+    source.value = eventSource
+
+    // Re-wire the component subscriptions onto the new connection. The
+    // previous EventSource is closed and its listeners are gone with
+    // it, so without this the components would never see another
+    // event after a reconnect.
+    dispatchers.clear()
+    for (const name of listeners.keys()) {
+      wireEvent(eventSource, name)
+    }
 
     eventSource.addEventListener('SessionId', (e) => {
       sessionId.value = e.data
@@ -83,7 +160,6 @@ export const useAppStore = defineStore('app', () => {
       console.log('SSE disconnected')
       reconnectEventSource()
     }
-    source.value = eventSource
   }
 
   setupEventSource()
@@ -126,6 +202,7 @@ export const useAppStore = defineStore('app', () => {
   return {
     //vars
     source,
+    onEvent,
     sessionId,
     connecting,
     config,
