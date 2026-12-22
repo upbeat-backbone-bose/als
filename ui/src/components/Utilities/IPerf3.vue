@@ -36,14 +36,37 @@ onMounted(() => {
 })
 
 let abortController = markRaw(new AbortController())
+
+// The unsubscribe handles of the SSE subscriptions. They are held here
+// (instead of calling source.removeEventListener directly) so the
+// subscription survives an SSE reconnect: the store re-wires the
+// handler onto the new connection.
+let unsubscribePort = null
+let unsubscribeStream = null
+
+const subscribeIperf3Events = () => {
+  unsubscribePort = appStore.onEvent('Iperf3', handlePortChange)
+  unsubscribeStream = appStore.onEvent('Iperf3Stream', handleMessage)
+}
+
+const unsubscribeIperf3Events = () => {
+  if (unsubscribePort) {
+    unsubscribePort()
+    unsubscribePort = null
+  }
+  if (unsubscribeStream) {
+    unsubscribeStream()
+    unsubscribeStream = null
+  }
+}
+
 const startServer = async () => {
   working.value = true
   terminal.clear()
   port.value = null
 
   abortController = new AbortController()
-  appStore.source.addEventListener('Iperf3', handlePortChange)
-  appStore.source.addEventListener('Iperf3Stream', handleMessage)
+  subscribeIperf3Events()
 
   try {
     await appStore.requestMethod('iperf3/server', {}, abortController.signal)
@@ -52,8 +75,7 @@ const startServer = async () => {
   working.value = false
 }
 const stopServer = () => {
-  appStore.source.removeEventListener('Iperf3', handlePortChange)
-  appStore.source.removeEventListener('Iperf3Stream', handleMessage)
+  unsubscribeIperf3Events()
   abortController.abort('Unmounted')
   terminal.writeln(t('iperf3_server_stopped'))
 }
