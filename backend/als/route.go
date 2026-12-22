@@ -53,15 +53,20 @@ func SetupHttpRoute(e *gin.Engine) {
 		speedtestRoute.GET("/empty", speedtest.HandleEmpty)
 	}
 
-	// Only GET makes sense for a static asset. The path is taken from
-	// URL.Path -- not from RequestURI, which also carries the query
-	// string ("/assets/app.js?v=1") and would therefore never resolve
-	// to a file on disk.
-	e.GET("/assets/:filename", func(c *gin.Context) {
+	// Only read methods make sense for a static asset: GET serves the
+	// file, HEAD serves the headers only (CDN and proxy cache
+	// revalidation use it). The write methods stay unregistered.
+	//
+	// The path is taken from URL.Path -- not from RequestURI, which
+	// also carries the query string ("/assets/app.js?v=1") and would
+	// therefore never resolve to a file on disk.
+	serveAsset := func(c *gin.Context) {
 		filePath := c.Request.URL.Path
 		filePath = strings.TrimPrefix(filePath, "/")
 		handleStatisFile(filePath, c)
-	})
+	}
+	e.GET("/assets/:filename", serveAsset)
+	e.HEAD("/assets/:filename", serveAsset)
 
 	e.GET("/", func(c *gin.Context) {
 		filePath := "/index.html"

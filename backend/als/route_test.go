@@ -276,6 +276,34 @@ func TestAssetRouteIgnoresQueryString(t *testing.T) {
 	}
 }
 
+// TestAssetRouteServesHead pins that the asset route still answers HEAD:
+// gin's e.GET does not register HEAD, so switching the route from
+// e.Any to e.GET turned every HEAD request into a 404 -- a regression
+// for CDN and proxy cache revalidation, which use HEAD to check an
+// asset without downloading it.
+func TestAssetRouteServesHead(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	prev := config.Config
+	config.Config = &config.ALSConfig{}
+	t.Cleanup(func() { config.Config = prev })
+
+	e := gin.New()
+	SetupHttpRoute(e)
+
+	asset := findEmbeddedAsset(t)
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, "/"+asset, http.NoBody)
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("%s /%s: status = %d; want 200", method, asset, w.Code)
+		}
+	}
+}
+
 // TestAssetRouteRejectsNonGetMethods is the B-12 regression guard: the
 // asset route was registered with e.Any, so every HTTP method (POST,
 // PUT, DELETE, ...) served the file with 200. A static asset route
