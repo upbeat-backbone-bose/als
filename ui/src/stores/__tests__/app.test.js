@@ -260,6 +260,75 @@ describe('useAppStore', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
+  it('detaches the dispatcher from the connection it replaces', () => {
+    // Regression guard: the registry dropped the old dispatchers from
+    // its map but left them attached to the previous EventSource. As
+    // long as that connection is closed the stale dispatcher is inert
+    // -- but it stays a live listener that would fan every event out
+    // twice if that connection were still open.
+    vi.useFakeTimers()
+    const store = useAppStore()
+    const handler = vi.fn()
+    store.onEvent('Ping', handler)
+
+    const first = store.source
+    expect(first._listeners['Ping']).toHaveLength(1)
+
+    first.triggerError()
+    vi.advanceTimersByTime(1000)
+
+    expect(first._listeners['Ping'] ?? []).toHaveLength(0)
+    expect(store.source._listeners['Ping']).toHaveLength(1)
+  })
+
+  it('a stale unsubscribe handle does not kill a later subscription', () => {
+    // Regression guard: the handle used to look the handler up in
+    // whatever set currently held the event name, so a stale handle
+    // unsubscribed a registration made after it.
+    const store = useAppStore()
+    const handler = vi.fn()
+
+    const first = store.onEvent('Ping', handler)
+    first()
+    const second = store.onEvent('Ping', handler)
+    first()
+
+    store.source.dispatchEvent('Ping', 'still-subscribed')
+    expect(handler).toHaveBeenCalledTimes(1)
+
+    second()
+  })
+
+  it('schedules a single reconnect when the connection errors twice', () => {
+    // Regression guard: the reconnect timer handle was never stored,
+    // so clearTimeout() was a no-op and two errors in the same second
+    // scheduled two reconnects -- two live EventSource objects for one
+    // tab, each one a separate session on the server.
+    vi.useFakeTimers()
+
+    const created = []
+    const Original = global.EventSource
+    global.EventSource = class extends Original {
+      constructor(url) {
+        super(url)
+        created.push(this)
+      }
+    }
+    useAppStore()
+
+    try {
+      expect(created).toHaveLength(1)
+
+      created[0].triggerError()
+      created[0].triggerError()
+      vi.advanceTimersByTime(1000)
+
+      expect(created).toHaveLength(2)
+    } finally {
+      global.EventSource = Original
+    }
+  })
+
   // ---------- requestMethod ----------
 
   it('requestMethod resolves on success payload', async () => {
