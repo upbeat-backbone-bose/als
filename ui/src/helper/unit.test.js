@@ -40,4 +40,21 @@ describe('formatBytes', () => {
   it('handles negative decimals by treating as 0', () => {
     expect(formatBytes(1536, -1)).toBe('2 KB')
   })
+
+  it('reports a zero rate as 0 Bps, not 0 Bytes', () => {
+    // Regression guard: the zero early-return ran before the
+    // bandwidth branch, so a 0 B/s rate was rendered with the unit of
+    // a byte count.
+    expect(formatBytes(0, 2, true)).toBe('0 Bps')
+  })
+
+  it('reports a negative or non-finite rate as 0 Bps', () => {
+    // A counter that resets produces a negative delta; the old code
+    // produced "NaN undefined" for it.
+    expect(formatBytes(-1, 2, true)).toBe('0 Bps')
+    expect(formatBytes(Number.NaN, 2, true)).toBe('0 Bps')
+    expect(formatBytes(Number.POSITIVE_INFINITY, 2, true)).toBe('0 Bps')
+    expect(formatBytes(-1, 2, true)).not.toContain('undefined')
+    expect(formatBytes(Number.NaN, 2)).not.toContain('undefined')
+  })
 })
