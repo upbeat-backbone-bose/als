@@ -39,11 +39,15 @@ func Handle(c *gin.Context) {
 	// gin cancels c.Request.Context() the moment this handler
 	// returns, which would happen immediately after c.JSON(200)
 	// below and cascade into the pinger's ctx, killing the run
-	// after only the first packet. The session's own parent ctx
-	// (installed by session.go via SetContext) is still tracked
-	// by GetContext, so when the client disconnects the session
-	// is removed and the pinger is cancelled as a side effect.
-	ctx := clientSession.GetContext(context.Background())
+	// after only the first packet. The session's own lifetime is
+	// still tracked by GetContext: when the session is torn down
+	// the pinger is cancelled as a side effect.
+	//
+	// The cancel returned here MUST be called: it releases the
+	// watcher goroutine inside GetContext. It runs at the end of the
+	// pinger goroutine below -- cancelling it from the handler would
+	// kill the run that has not started yet.
+	ctx, cancel := clientSession.GetContext(context.Background())
 	p.OnEvent = func(event *ping.PacketEvent, _ error) {
 		content, err := json.Marshal(event)
 		if err != nil {
@@ -60,6 +64,11 @@ func Handle(c *gin.Context) {
 	// caller -- defer its cancel to release the watcher goroutine
 	// inside GetContext promptly when the client disconnects.
 	go func() {
+		// Release the watcher goroutine that GetContext started for
+		// this run. Without it one goroutine stays alive per ping
+		// call for the remaining lifetime of the session.
+		defer cancel()
+
 		// Swallow panics from the pinger: the SSE consumer is gone
 		// by the time ctx is cancelled, and a panic on the cleanup
 		// path would crash the whole process.
