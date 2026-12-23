@@ -2,7 +2,7 @@
 
 **模块路径**: `backend/config/`
 
-**最后更新**: 2026-12-22
+**最后更新**: 2026-12-23
 
 ## 1. 模块概述
 
@@ -286,6 +286,7 @@ func LoadFromEnv() {
 | `HTTP_PORT` | string | "80" | 监听端口 |
 | `LOCATION` | string | (自动获取) | 服务器位置描述 |
 | `PUBLIC_IPV4` | string | (自动获取) | 公网 IPv4 地址 |
+| `PUBLIC_BASE_URL` | string | "" | 对外可达的基地址（如 `http://als.example.com:8000`）；用于拼接文件测速的绝对链接。未设置时前端沿用探测到的公网 IP / IPv6 地址 |
 | `PUBLIC_IPV6` | string | (自动获取) | 公网 IPv6 地址 |
 | `SPEEDTEST_FILE_LIST` | string | "1MB 10MB 100MB 1GB" | 测速文件大小列表（无法解析或超过 `SPEEDTEST_MAX_FILE_SIZE` 的档位会被剔除并记 WARN；被剔除的档位不会下发给前端，也不会被服务） |
 | `SPEEDTEST_MAX_FILE_SIZE` | string | "1GB" | 单次测速响应的字节上限（伪文件下载与 LibreSpeed 分块都受此约束；格式同 `SPEEDTEST_FILE_LIST`，如 `512MB`）；**最大 1GB**，超过该值的配置会被拒绝并保留默认值 |
@@ -313,6 +314,8 @@ func LoadFromEnv() {
   仍显式配置 `SPEEDTEST_FILE_LIST=... 100GB` 的部署会在启动日志里看到剔除告警，档位不会自动恢复
 - 布尔值必须为 "true" 或 "false"
 - 数字值使用字符串表示，自动转换
+- `PUBLIC_BASE_URL` 必须是绝对 `http`/`https` 地址（端口非默认时必须写明，如 `http://als.example.com:8000`）；
+  末尾的 `/` 会被去掉；非法值会记 WARN 并忽略（链接继续用探测到的公网 IP）
 
 ## 5. 地理位置获取
 

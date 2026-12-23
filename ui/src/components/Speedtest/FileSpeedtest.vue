@@ -6,7 +6,14 @@ const url = ref(new URL(location.href))
 </script>
 
 <template>
-  <template v-if="appStore.config.public_ipv4 == '' && appStore.config.public_ipv6 == ''">
+  <template v-if="appStore.config.public_base_url">
+    <!--
+      The operator configured the externally reachable address of this
+      server (PUBLIC_BASE_URL). The links use it, because the detected
+      public IP is not reachable from every client: a server behind
+      NAT, behind a tunnel or behind a CDN answers on its domain, not on
+      the address ipify reports.
+    -->
     <n-space vertical align="center">
       <h3>{{ $t('file_speedtest') }}</h3>
       <n-space>
@@ -16,7 +23,32 @@ const url = ref(new URL(location.href))
           size="small"
           type="info"
           tag="a"
-          target="blank"
+          target="_blank"
+          :href="
+            appStore.config.public_base_url +
+            '/session/' +
+            appStore.sessionId +
+            '/speedtest/file/' +
+            fileSize +
+            '.test'
+          "
+          v-for="fileSize in appStore.config.speedtest_files"
+          >{{ fileSize }}</n-button
+        >
+      </n-space>
+    </n-space>
+  </template>
+  <template v-else-if="appStore.config.public_ipv4 == '' && appStore.config.public_ipv6 == ''">
+    <n-space vertical align="center">
+      <h3>{{ $t('file_speedtest') }}</h3>
+      <n-space>
+        <n-button
+          strong
+          secondary
+          size="small"
+          type="info"
+          tag="a"
+          target="_blank"
           :href="'./session/' + appStore.sessionId + '/speedtest/file/' + fileSize + '.test'"
           v-for="fileSize in appStore.config.speedtest_files"
           >{{ fileSize }}</n-button
@@ -35,7 +67,7 @@ const url = ref(new URL(location.href))
             size="small"
             type="info"
             tag="a"
-            target="blank"
+            target="_blank"
             :href="
               url.protocol +
               '//' +
@@ -63,7 +95,7 @@ const url = ref(new URL(location.href))
             size="small"
             type="info"
             tag="a"
-            target="blank"
+            target="_blank"
             :href="
               url.protocol +
               '//[' +

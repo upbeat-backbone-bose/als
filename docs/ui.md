@@ -2,7 +2,7 @@
 
 **模块路径**: `ui/`
 
-**最后更新**: 2026-12-17
+**最后更新**: 2026-12-23
 <!-- 同步来源: ui/ 模块代码（vite.config.js / vite.shared.js / vitest.config.js / eslint.config.js / package.json）-->
 
 ## 1. 模块概述
@@ -519,6 +519,19 @@ const showLibrespeed = computed(() => config.value.feature_librespeed)
   </n-card>
 </template>
 ```
+
+#### 文件测速链接的来源
+
+`FileSpeedtest.vue` 的下载链接有三种来源，优先级从高到低：
+
+1. `config.public_base_url`（运营方通过 `PUBLIC_BASE_URL` 声明的对外可达地址）：此时只渲染一组链接，
+   地址为 `<public_base_url>/session/<sessionId>/speedtest/file/<档位>.test`；
+2. 未配置该地址、且服务端也没有探测到公网 IP：渲染相对链接
+   `./session/<sessionId>/speedtest/file/<档位>.test`；
+3. 否则按探测到的公网 IP / IPv6 渲染「IPv4 下载测试」「IPv6 下载测试」两组绝对链接。
+
+> 自动探测到的公网地址不一定对客户端可达（NAT、隧道、CDN 后面的服务器是对域名应答的），
+> 这类部署应当设置 `PUBLIC_BASE_URL`。
 
 ### 4.5 工具集合组件 (Utilities.vue)
 

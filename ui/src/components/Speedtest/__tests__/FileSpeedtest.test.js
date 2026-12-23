@@ -64,4 +64,41 @@ describe('FileSpeedtest.vue', () => {
     expect(hrefs[0]).toContain('/session/test-session/speedtest/file/1MB.test')
     expect(hrefs[0]).not.toContain('file//')
   })
+
+  // The operator can declare the externally reachable address of the
+  // server (PUBLIC_BASE_URL). The detected public IP is not reachable
+  // from every client -- a server behind NAT, behind a tunnel or behind
+  // a CDN answers on its domain -- so the links have to follow the
+  // configured address.
+  it('uses the configured base URL for the download links', () => {
+    const wrapper = createWrapper({
+      public_base_url: 'http://als.example.com:8000',
+      public_ipv4: '203.0.113.1',
+      public_ipv6: '2001:db8::1',
+      speedtest_files: ['1MB', '10MB']
+    })
+
+    const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
+    expect(hrefs.length).toBe(2)
+    expect(hrefs[0]).toBe('http://als.example.com:8000/session/test-session/speedtest/file/1MB.test')
+    expect(hrefs[1]).toBe('http://als.example.com:8000/session/test-session/speedtest/file/10MB.test')
+    // The public IP sections are replaced by the configured address.
+    expect(wrapper.html()).not.toContain('203.0.113.1')
+    expect(wrapper.html()).not.toContain('2001:db8::1')
+  })
+
+  it('opens the download links in a new tab', () => {
+    const wrapper = createWrapper({
+      public_base_url: 'http://als.example.com:8000',
+      public_ipv4: '',
+      public_ipv6: '',
+      speedtest_files: ['1MB']
+    })
+
+    const targets = wrapper.findAll('a').map((a) => a.attributes('target'))
+    expect(targets.length).toBe(1)
+    // "blank" is a *named* browsing context that the second click
+    // reuses; the standard value is "_blank".
+    expect(targets[0]).toBe('_blank')
+  })
 })

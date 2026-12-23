@@ -1,7 +1,10 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -82,6 +85,18 @@ func LoadFromEnv() {
 		Config.SpeedtestFileList = fileLists
 	}
 
+	// The externally reachable base address of this server. It is
+	// optional: an empty value keeps the links derived from the detected
+	// public IP.
+	Config.PublicBaseURL = ""
+	if v := os.Getenv("PUBLIC_BASE_URL"); v != "" {
+		if base, err := parsePublicBaseURL(v); err != nil {
+			log.Default().Printf("WARN: invalid PUBLIC_BASE_URL %q: %v; ignoring it", v, err)
+		} else {
+			Config.PublicBaseURL = base
+		}
+	}
+
 	// The per-response byte cap has to be resolved before the file list is
 	// filtered, because the filter compares against it.
 	//
@@ -114,6 +129,32 @@ func LoadFromEnv() {
 	if !IsInternalCall {
 		log.Default().Println("Loading config from environment variables...")
 	}
+}
+
+// parsePublicBaseURL validates the configured base address and returns it
+// in its normalized form.
+//
+// The address has to be an absolute http(s) URL with a host: the UI
+// concatenates it with the path of a download link, so a relative or
+// scheme-less value would produce a broken link. A trailing slash is
+// dropped, because the links are built as "<base>/session/...".
+func parsePublicBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimRight(trimmed, "/")
+	if trimmed == "" {
+		return "", errors.New("the value is empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", err
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("the scheme %q is not http or https", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return "", errors.New("the value has no host")
+	}
+	return trimmed, nil
 }
 
 // filterSpeedtestFiles drops every configured test-file size that is

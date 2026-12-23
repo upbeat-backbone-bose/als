@@ -17,6 +17,12 @@ import (
 // Internal fields (listen_host/port, iperf3 port range) are intentionally
 // excluded; the UI must never see them.
 type ClientConfig struct {
+	// PublicBaseURL is the externally reachable base address of the
+	// server, when the operator configured one. The UI builds the
+	// absolute download links from it; an empty value means "derive the
+	// links from the detected public IP".
+	PublicBaseURL string `json:"public_base_url"`
+
 	ClientIP               string   `json:"my_ip"`
 	Location               string   `json:"location"`
 	PublicIPv4             string   `json:"public_ipv4"`
@@ -40,6 +46,7 @@ func buildClientConfig(cfg *config.ALSConfig, clientIP string) ClientConfig {
 		Location:               cfg.RuntimeLocation(),
 		PublicIPv4:             cfg.RuntimePublicIPv4(),
 		PublicIPv6:             cfg.RuntimePublicIPv6(),
+		PublicBaseURL:          cfg.PublicBaseURL,
 		SpeedtestFileList:      config.SpeedtestFilesOf(cfg),
 		SponsorMessage:         cfg.SponsorMessage,
 		FeaturePing:            cfg.FeaturePing,
