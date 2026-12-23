@@ -92,6 +92,32 @@ func TestAllowSessionCreationUnlimited(t *testing.T) {
 	}
 }
 
+// TestEvictOldestRateWindow pins the hard-cap eviction: it drops the
+// oldest window, leaving the newer ones alone.
+func TestEvictOldestRateWindow(t *testing.T) {
+	resetRateLimiter()
+	t.Cleanup(resetRateLimiter)
+
+	now := time.Now()
+	rateMu.Lock()
+	rateWindows["oldest"] = &rateWindow{start: now.Add(-2 * time.Minute), count: 3}
+	rateWindows["middle"] = &rateWindow{start: now.Add(-time.Minute), count: 2}
+	rateWindows["newest"] = &rateWindow{start: now, count: 1}
+	evictOldestRateWindow()
+	kept := map[string]bool{}
+	for key := range rateWindows {
+		kept[key] = true
+	}
+	rateMu.Unlock()
+
+	if kept["oldest"] {
+		t.Error("the oldest window was not evicted")
+	}
+	if !kept["middle"] || !kept["newest"] {
+		t.Errorf("evictOldestRateWindow dropped a newer window; kept=%v", kept)
+	}
+}
+
 // TestMaxSessionsReadsTheConfig pins the cap accessor.
 func TestMaxSessionsReadsTheConfig(t *testing.T) {
 	stubConfigGetter(t, &config.ALSConfig{MaxSessions: 7})

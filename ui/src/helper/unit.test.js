@@ -71,6 +71,16 @@ describe('formatBytes', () => {
     expect(formatBytes('0', 2, true)).toBe('0 Bps')
   })
 
+  it('does not render a fractional value as "undefined"', () => {
+    // Regression guard: the unit index was only clamped at the top, so
+    // a value below the first ladder step produced a negative index and
+    // the unit came out as the literal string "undefined".
+    expect(formatBytes('0.5')).toBe('0.5 Bytes')
+    expect(formatBytes(0.5, 2, true)).toBe('4 Bps') // 0.5 B/s = 4 bits/s
+    expect(formatBytes('0.5')).not.toContain('undefined')
+    expect(formatBytes(0.5, 2, true)).not.toContain('undefined')
+  })
+
   it('reports an unusable value as 0 Bytes', () => {
     expect(formatBytes('abc')).toBe('0 Bytes')
     expect(formatBytes(undefined)).toBe('0 Bytes')

@@ -40,6 +40,26 @@ const leaseHandoverTimeout = 5 * time.Second
 // RemoveExpiredClients, etc.) instead.
 func ClientsMu() *sync.RWMutex { return &clientsMu }
 
+// AgeSessionForTest backdates the session stored under id so that it looks
+// expired to the expiry sweep, and reports whether the session was found.
+//
+// It takes the session's own mutex -- the one that guards CreatedAt -- so
+// it stays consistent with the reads in expired() and the writes in
+// Attach(). It exists for tests in other packages that need an expired
+// session; production code must not use it.
+func AgeSessionForTest(id string, age time.Duration) bool {
+	clientsMu.RLock()
+	session, ok := Clients[id]
+	clientsMu.RUnlock()
+	if !ok {
+		return false
+	}
+	session.mu.Lock()
+	session.CreatedAt = time.Now().Add(-age)
+	session.mu.Unlock()
+	return true
+}
+
 type Message struct {
 	Name    string
 	Content string
@@ -432,8 +452,14 @@ func TryAddClient(id string, session *ClientSession, limit int) bool {
 	}
 
 	if reclaim {
+		// The expiry verdict above is a snapshot: a connection that
+		// attached in between refreshed CreatedAt and the session is
+		// back in use. Re-check and close under the session lock, so a
+		// live session is never closed by mistake.
+		if !existing.closeIfExpired() {
+			return false
+		}
 		delete(Clients, id)
-		existing.Close()
 	}
 
 	Clients[id] = session
@@ -441,6 +467,22 @@ func TryAddClient(id string, session *ClientSession, limit int) bool {
 	session.mu.Lock()
 	session.id = id
 	session.mu.Unlock()
+	return true
+}
+
+// closeIfExpired closes the session when it is still past the expiry
+// window and reports whether it closed it.
+//
+// The check and the close happen under the session lock, so a connection
+// that attaches in between (Attach refreshes CreatedAt) is never closed by
+// mistake.
+func (c *ClientSession) closeIfExpired() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.CreatedAt) <= sessionExpireDuration {
+		return false
+	}
+	c.closeLocked()
 	return true
 }
 

@@ -109,9 +109,13 @@ describe('useAppStore', () => {
     const store = useAppStore()
     store.source.dispatchEvent('SessionId', 'abc')
 
-    store.source.triggerError()
+    const first = store.source
+    first.triggerError()
     vi.advanceTimersByTime(1000)
 
+    // The reconnect must have happened: './session' is also the URL of
+    // the first connection, so the URL alone would not prove anything.
+    expect(store.source).not.toBe(first)
     expect(store.source.url).toBe('./session')
   })
 

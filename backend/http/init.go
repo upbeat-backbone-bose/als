@@ -66,6 +66,11 @@ func CreateServer() *Server {
 		engine: gin.Default(),
 		listen: ":8080",
 	}
+	// Fail closed: gin trusts every proxy by default, so the client
+	// address could be spoofed with an X-Forwarded-For header. A server
+	// that exists without an explicit trusted-proxy list must trust
+	// nobody; SetTrustedProxies installs the operator's list later.
+	_ = e.engine.SetTrustedProxies(nil)
 	return e
 }
 

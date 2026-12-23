@@ -17,11 +17,16 @@ ALS 使用基于内存的会话管理机制，用于在无状态 HTTP 环境中�
   |                              |
   |  GET /session                |
   |----------------------------->|
-  |                              | 1. 生成 UUID
-  |                              | 2. 创建 ClientSession
-  |                              | 3. 存储到内存 Map
+  |                              | 1. 每 IP 建会话速率限制（超限 → 429）
+  |                              | 2. 会话总数上限（超限 → 503）
+  |                              | 3. 生成 UUID
+  |                              | 4. 创建 ClientSession（含 resume token）
+  |                              | 5. 存储到内存 Map
   |                              |
   |  SSE: SessionId              |
+  |<-----------------------------|
+  |                              |
+  |  SSE: SessionToken           |
   |<-----------------------------|
   |                              |
   |  SSE: Config                 |
@@ -44,7 +49,8 @@ session id 本身**不是凭据**——任何拿到它的人都能接管会话�
 随机的 resume token（32 字节，hex 编码），并通过 SSE 事件 `SessionToken` 下发给客户端；
 **只有它会出现在该会话自己的 SSE 流里**。恢复会话时必须同时带上 id 与 token：
 
-- token 缺失或与该会话不匹配 → **不接管**该在线会话，请求按"新建会话"处理（发放新的 id 与新的 token）
+- token 缺失或与该会话不匹配 → **不接管**该在线会话，请求按"新建会话"处理（发放新的 token；
+  id 是否沿用见下文「会话 id 的复用」——若该 id 仍被一个已过期但未清理的会话占用，会被沿用）
 - 匹配 → 复用原会话，并再次下发同一个 token（刷新页面的客户端没有记忆，会直接开始新会话）
 
 **注意**：token 通过查询参数传递（`?token=...`），因此 **`/session` 的访问日志属于敏感信息**，
@@ -225,8 +231,12 @@ func MiddlewareSessionOnUrl() gin.HandlerFunc {
   |                              | → 启动 StaleGrace 定时器（默认 60s）
   |                              | 会话与其在途任务继续存活
   |                              |
-  |  （宽限期内重连 ?resume=id）  |
+  |  （宽限期内重连              |
+  |   ?resume=id&token=token）    |
   |----------------------------->| 复用同一会话对象（lease 顶替）
+  |                              |
+  |  （仅带 id 无 token）         |
+  |----------------------------->| 不接管 → 新建会话；旧会话在宽限期后被拆除
   |                              |
   |  （宽限期届满仍未重连）       |
   |                              | → teardown: session.Close() 取消在途 ctx
@@ -256,6 +266,8 @@ type ClientSession struct {
     id    string
     lease *Lease             // 当前持有本会话的连接
     timer *time.Timer        // 宽限期定时器
+
+    resumeToken string         // 恢复会话所需的随机凭据（32 字节 hex，创建时生成）
 
     done      chan struct{}  // 关闭即取消所有派生 ctx
     initOnce  sync.Once

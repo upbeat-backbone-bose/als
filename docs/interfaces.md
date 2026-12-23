@@ -53,7 +53,17 @@ event: SessionId
 data: <uuid-string>
 ```
 
-**事件 2 - Config**:
+**事件 2 - SessionToken**:
+```
+event: SessionToken
+data: <64 位十六进制随机串>
+```
+
+这是该会话的 **resume token**（恢复凭据）：会话创建时生成，只出现在**这个会话自己的** SSE 流里。
+恢复会话必须同时带上 id 与 token：`GET /session?resume=<id>&token=<token>`。
+token 缺失或不匹配时，服务端**不会接管**该在线会话，而是按新建会话处理（发放新的 token）。
+
+**事件 3 - Config**:
 ```
 event: Config
 data: {
@@ -76,11 +86,11 @@ data: {
 }
 ```
 
-**字段裁剪说明**：服务端通过 `ClientConfig` DTO 投影后再下发，**被排除的仅是** `listen_host`、`listen_port`、iperf3 端口段（`iperf3_start_port` / `iperf3_end_port`）这些运维端口范围，以及两个内部开关 `speedtest_max_file_size` 与 `feature_pprof`（在 `ALSConfig` 上标记为 `json:"-"`，不会出现在下发载荷里）（`backend/als/controller/session/session.go:20-36`）。`location`、`public_ipv4`、`public_ipv6` **会正常下发给客户端**——前端 `Information.vue` 依赖它们渲染「位置 / IPv4 / IPv6」三项。
+**字段裁剪说明**：服务端通过 `ClientConfig` DTO 投影后再下发，`ALSConfig` 上**所有**内部字段一律标记为 `json:"-"`，不会出现在下发载荷里：`listen_host`、`listen_port`、iperf3 端口段（`iperf3_start_port` / `iperf3_end_port`）、内部开关 `speedtest_max_file_size` 与 `feature_pprof`，以及来源白名单与会话上限 `allowed_origins`、`max_sessions`、`session_rate_limit`、`trusted_proxies`（`backend/als/controller/session/session.go:20-41`）。`location`、`public_ipv4`、`public_ipv6`、`public_base_url` **会正常下发给客户端**——前端 `Information.vue` 依赖它们渲染「位置 / IPv4 / IPv6」三项。
 
 `public_base_url` 是**可选**的：运营方通过 `PUBLIC_BASE_URL` 声明的对外可达地址（为空时不下发该字段的实际值，即空串）。前端用它拼接文件测速的绝对链接——自动探测的公网 IP 并不一定对所有客户端可达（NAT、隧道、CDN 后面的服务器是对域名应答，而不是对 ipify 报告的地址应答）。
 
-**事件 3 - InterfaceCache**:
+**事件 4 - InterfaceCache**:
 ```
 event: InterfaceCache
 data: [
@@ -111,6 +121,13 @@ eventSource.addEventListener('SessionId', (event) => {
   
   // 方式 2: URL
   fetch(`/session/${sessionId}/shell`)
+});
+
+// resume token：恢复会话时必须与 id 一起带上
+eventSource.addEventListener('SessionToken', (event) => {
+  const sessionToken = event.data;
+  localStorage.setItem('sessionToken', sessionToken);
+  // 重连时: new EventSource(`/session?resume=${sessionId}&token=${sessionToken}`)
 });
 
 eventSource.addEventListener('Config', (event) => {
@@ -592,9 +609,9 @@ func checkOrigin(r *http.Request) bool {
   }
 
   normalized := u.Scheme + "://" + u.Host
- if list := allowedOrigins(); len(list) > 0 {
-   for _, allowed := range list {
-     if strings.EqualFold(allowed, normalized) {
+  if list := allowedOrigins(); len(list) > 0 {
+    for _, allowed := range list {
+      if strings.EqualFold(allowed, normalized) {
         return true
       }
     }
@@ -607,8 +624,10 @@ func checkOrigin(r *http.Request) bool {
 
 **策略**:
 - **拒绝空 Origin**：浏览器在 WebSocket 握手时一定会带上 Origin，缺失 Origin 只可能来自非浏览器客户端
-- **未配置 `ALLOWED_ORIGINS` 时**：仅允许同源请求（Origin 的 host 必须等于请求的 Host）
-- **配置了 `ALLOWED_ORIGINS` 时**：白名单**取代**同源判断——未列入的来源一律拒绝，即使它与请求同源
+- **未配置 `ALLOWED_ORIGINS` 时**：仅允许**同主机**请求（Origin 的 host 必须等于请求的 Host）
+  ——该判断**不比较 scheme**：同一主机上的 http 与 https 都会被接受。要锁定 scheme，
+  只能用 `ALLOWED_ORIGINS`
+- **配置了 `ALLOWED_ORIGINS` 时**：白名单**取代**同主机判断——未列入的来源一律拒绝，即使它与请求同源
   （白名单项为 `scheme://host[:port]`，比较时忽略大小写）
 - **拒绝跨源请求**，也拒绝 `file://` 等非 http(s) 来源
 
@@ -622,19 +641,25 @@ func checkOrigin(r *http.Request) bool {
 
 ### 8.1 会话管理
 ```javascript
-// 获取会话 ID
-async function getSessionId() {
+// 获取会话 ID 与 resume token
+// 两者缺一不可：只带 id 不会被接管，服务端会新建一个会话
+async function getSession() {
   return new Promise((resolve) => {
     const es = new EventSource('/session');
-    es.addEventListener('SessionId', (e) => {
-      es.close();
-      resolve(e.data);
-    });
+    const onId = (e) => {
+      const id = e.data;
+      es.addEventListener('SessionToken', (t) => {
+        es.close();
+        resolve({ id, token: t.data });
+      });
+    };
+    es.addEventListener('SessionId', onId);
   });
 }
 
 // 使用
-const sessionId = await getSessionId();
+const { id: sessionId, token: sessionToken } = await getSession();
+// 重连: new EventSource(`/session?resume=${sessionId}&token=${sessionToken}`)
 ```
 
 ### 8.2 错误重试
