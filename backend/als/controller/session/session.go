@@ -84,16 +84,24 @@ func resolveKeepaliveInterval() time.Duration {
 
 func Handle(c *gin.Context) {
 	// Resume path: if the client sends ?resume=<sessionId> for a
-	// session that is still live, reuse it instead of minting a new
-	// UUID. The session -- and the long-running work started under it
-	// -- outlives the SSE connection: the reconnecting client takes
-	// over the previous connection's lease, while the session object,
-	// its message channel and its in-flight work stay untouched.
+	// session that is still live AND presents that session's resume
+	// token, reuse it instead of minting a new UUID. The session -- and
+	// the long-running work started under it -- outlives the SSE
+	// connection: the reconnecting client takes over the previous
+	// connection's lease, while the session object, its message channel
+	// and its in-flight work stay untouched.
+	//
+	// The token is the credential: the session id alone is not. It is
+	// minted with the session and only ever leaves this server through
+	// the SSE stream of that very session. A resume request with a
+	// missing or wrong token never touches the live session: it falls
+	// through to a brand new session.
 	resumeID := c.Query("resume")
+	resumeToken := c.Query("token")
 	var sessionID string
 	var clientSession *client.ClientSession
 	if resumeID != "" {
-		if old, ok := client.GetClient(resumeID); ok {
+		if old, ok := client.GetClient(resumeID); ok && old.MatchesResumeToken(resumeToken) {
 			clientSession = old
 			sessionID = resumeID
 		}
@@ -127,6 +135,11 @@ func Handle(c *gin.Context) {
 	// frames can sit in the proxy buffer and never reach the client.
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.SSEvent("SessionId", sessionID)
+	// The resume token travels with the session id: the client has to
+	// send it back to resume the session. On a resume the same token is
+	// sent again -- a reloaded page has no memory of it, and the client
+	// simply starts a new session instead.
+	c.SSEvent("SessionToken", clientSession.ResumeToken())
 
 	clientCfg := buildClientConfig(configGetter(), c.ClientIP())
 	configJson, err := json.Marshal(clientCfg)

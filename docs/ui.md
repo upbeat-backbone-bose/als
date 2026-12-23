@@ -1057,44 +1057,44 @@ const { t } = useI18n({ useScope: 'global' })
 
 ### 8.1 创建会话
 
-**主组件中**:
+**Store 中**（`ui/src/stores/app.js`）：
 
-```vue
-<script setup>
-import { onMounted, onUnmounted } from 'vue'
-import { useAppStore } from '@/stores/app'
-
-const appStore = useAppStore()
-let eventSource = null
-
-onMounted(async () => {
-  eventSource = new EventSource('/session')
+```javascript
+const setupEventSource = () => {
+  // 重连时带上 session id 与 resume token：session id 本身不是凭据，
+  // 后端要求两者同时匹配才会复用原会话
+  const eventSource = new EventSource(
+    sessionId.value && sessionToken.value
+      ? `./session?resume=${sessionId.value}&token=${sessionToken.value}`
+      : './session'
+  )
 
   eventSource.addEventListener('SessionId', (e) => {
-    appStore.setSessionId(e.data)
+    sessionId.value = e.data
+  })
+
+  // resume token：只会出现在该会话自己的 SSE 流里，恢复会话时必须带回
+  eventSource.addEventListener('SessionToken', (e) => {
+    sessionToken.value = e.data
   })
 
   eventSource.addEventListener('Config', (e) => {
-    const config = JSON.parse(e.data)
-    appStore.updateConfig(config)
+    config.value = JSON.parse(e.data)
+    ready.value = true
+    connecting.value = false
   })
 
-  eventSource.addEventListener('SystemResource', (e) => {
-    appStore.updateMemoryUsage(e.data)
-  })
-
-  eventSource.addEventListener('InterfaceTraffic', (e) => {
-    // 更新流量图表
-  })
-})
-
-onUnmounted(() => {
-  if (eventSource) {
+  eventSource.onerror = function () {
     eventSource.close()
+    reconnectEventSource()
   }
-})
-</script>
+}
 ```
+
+**要点**:
+- `SessionToken` 事件携带该会话的 resume token，store 把它与 `SessionId` 一起保存
+- 重连时两者一起作为查询参数发送；缺少 token 时后端不会接管原会话，而是新建一个会话
+- token 只存在于内存中：刷新页面后 store 忘记它，重连会退化为新建会话（长任务随之结束）
 
 ### 8.2 错误处理
 

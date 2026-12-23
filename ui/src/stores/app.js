@@ -5,6 +5,11 @@ import { formatBytes } from '@/helper/unit'
 export const useAppStore = defineStore('app', () => {
   const source = ref()
   const sessionId = ref()
+  // The resume token is the credential of the session: the backend only
+  // hands the session back to a client that presents it. It is minted
+  // with the session and only ever arrives through the SSE stream of
+  // that very session.
+  const sessionToken = ref()
   // `connecting` is only true on the very first connection, before
   // we have ever received a `Config` event. Once we have, transient
   // SSE drops must NOT toggle the loading screen back on -- flipping
@@ -123,8 +128,13 @@ export const useAppStore = defineStore('app', () => {
     // `resume` the backend would mint a fresh UUID on every reconnect
     // (~30s) and any in-flight request against the old id would
     // start returning 400 "Invalid session".
+    // The token is sent along with the id: the backend refuses to
+    // resume a session whose token does not match, so a session id
+    // alone is not enough to take a session over.
     const eventSource = new EventSource(
-      sessionId.value ? `./session?resume=${sessionId.value}` : './session'
+      sessionId.value && sessionToken.value
+        ? `./session?resume=${sessionId.value}&token=${sessionToken.value}`
+        : './session'
     )
     // Re-wire the component subscriptions onto the new connection. The
     // previous EventSource is closed and its listeners are gone with
@@ -154,6 +164,10 @@ export const useAppStore = defineStore('app', () => {
     eventSource.addEventListener('SessionId', (e) => {
       sessionId.value = e.data
       console.log('session', e.data)
+    })
+
+    eventSource.addEventListener('SessionToken', (e) => {
+      sessionToken.value = e.data
     })
 
     eventSource.addEventListener('Config', (e) => {
@@ -223,6 +237,7 @@ export const useAppStore = defineStore('app', () => {
     source,
     onEvent,
     sessionId,
+    sessionToken,
     connecting,
     config,
     drawerWidth,

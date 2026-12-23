@@ -83,6 +83,38 @@ describe('useAppStore', () => {
     expect(store.sessionId).toBe('abc-123')
   })
 
+  it('updates sessionToken on SessionToken event', () => {
+    const store = useAppStore()
+    store.source.dispatchEvent('SessionToken', 'tok-1')
+    expect(store.sessionToken).toBe('tok-1')
+  })
+
+  it('sends the session id and the token on the reconnect', () => {
+    // The session id alone is not a credential: the backend refuses to
+    // resume a session whose token does not match. The reconnect must
+    // therefore carry both.
+    vi.useFakeTimers()
+    const store = useAppStore()
+    store.source.dispatchEvent('SessionId', 'abc')
+    store.source.dispatchEvent('SessionToken', 'tok')
+
+    store.source.triggerError()
+    vi.advanceTimersByTime(1000)
+
+    expect(store.source.url).toBe('./session?resume=abc&token=tok')
+  })
+
+  it('connects without a resume parameter when only the session id is known', () => {
+    vi.useFakeTimers()
+    const store = useAppStore()
+    store.source.dispatchEvent('SessionId', 'abc')
+
+    store.source.triggerError()
+    vi.advanceTimersByTime(1000)
+
+    expect(store.source.url).toBe('./session')
+  })
+
   it('updates config and clears connecting on Config event', () => {
     const store = useAppStore()
     const payload = JSON.stringify({ public_ipv4: '1.2.3.4' })
