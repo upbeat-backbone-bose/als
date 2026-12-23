@@ -64,6 +64,42 @@ func buildClientConfig(cfg *config.ALSConfig, clientIP string) ClientConfig {
 // configGetter is overridable in tests; production reads config.Config directly.
 var configGetter = func() *config.ALSConfig { return config.Config }
 
+// createSession registers a new session and returns its id and object. It
+// adopts the client's resume id when that id is a well-formed UUID that no
+// live session holds (the client's existing references stay valid across
+// an expiry), otherwise a fresh UUID. ok is false once the session cap is
+// reached, after one expiry sweep.
+//
+// The cap and the installation are checked under one lock (see
+// client.TryAddClient), so concurrent callers cannot blow past the cap.
+func createSession(resumeID string) (id string, s *client.ClientSession, ok bool) {
+	s = client.NewSession()
+	limit := maxSessions()
+
+	// The resume id is adopted only when it is a well-formed UUID and no
+	// live session holds it: an id that is not a UUID could never have
+	// been minted by this server.
+	if resumeID != "" && uuid.Validate(resumeID) == nil {
+		if client.TryAddClient(resumeID, s, limit) {
+			return resumeID, s, true
+		}
+	}
+
+	id = uuid.New().String()
+	if client.TryAddClient(id, s, limit) {
+		return id, s, true
+	}
+
+	// The map may be full of expired sessions. Sweep them once and
+	// retry: an expired session is dead weight anyway.
+	if client.RemoveExpiredClients() > 0 {
+		if client.TryAddClient(id, s, limit) {
+			return id, s, true
+		}
+	}
+	return "", nil, false
+}
+
 // keepaliveInterval is the cadence at which Handle emits an SSE comment
 // frame ("\n:keepalive\n\n") so that proxy / TCP idle timeouts do not
 // close an otherwise-idle stream mid-chunk. The production value is
@@ -107,18 +143,32 @@ func Handle(c *gin.Context) {
 		}
 	}
 	if clientSession == nil {
-		sessionID = uuid.New().String()
-		clientSession = client.NewSession()
-		client.AddClient(sessionID, clientSession)
+		// New session: the address is rate limited and the total number
+		// of live sessions is capped. Both limits apply to the creation
+		// only -- a resume of a live session is never rate limited.
+		if !allowSessionCreation(c.ClientIP()) {
+			c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "error": "too many sessions"})
+			return
+		}
+		var ok bool
+		sessionID, clientSession, ok = createSession(resumeID)
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "session limit reached"})
+			return
+		}
 	}
 
 	// Attach the connection to the session. When the session was torn
 	// down concurrently, Attach returns nil and we start a fresh
-	// session under the same id.
+	// session.
 	lease := clientSession.Attach()
 	if lease == nil {
-		clientSession = client.NewSession()
-		client.AddClient(sessionID, clientSession)
+		var ok bool
+		sessionID, clientSession, ok = createSession(sessionID)
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "session limit reached"})
+			return
+		}
 		lease = clientSession.Attach()
 	}
 	// Release runs before Detach (defers are LIFO): the next connection
