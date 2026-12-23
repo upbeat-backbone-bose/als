@@ -40,6 +40,7 @@ func TestHandleFakeFileStreamsRandomBytes(t *testing.T) {
 		status int
 		ctype  string
 		clen   string
+		cdisp  string
 	)
 	go func() {
 		defer close(done)
@@ -56,6 +57,7 @@ func TestHandleFakeFileStreamsRandomBytes(t *testing.T) {
 		status = resp.StatusCode
 		ctype = resp.Header.Get("Content-Type")
 		clen = resp.Header.Get("Content-Length")
+		cdisp = resp.Header.Get("Content-Disposition")
 	}()
 
 	// The handler must complete -- previously it hung forever.
@@ -73,6 +75,12 @@ func TestHandleFakeFileStreamsRandomBytes(t *testing.T) {
 	}
 	if clen != "1048576" {
 		t.Errorf("Content-Length = %q; want 1048576", clen)
+	}
+	// The disposition makes every browser download the file under a
+	// readable name instead of rendering the bytes inline -- a browser
+	// that renders them shows nothing at all.
+	if cdisp != `attachment; filename="1MB.test"` {
+		t.Errorf("Content-Disposition = %q; want %q", cdisp, `attachment; filename="1MB.test"`)
 	}
 }
 

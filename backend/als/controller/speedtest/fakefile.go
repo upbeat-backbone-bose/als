@@ -2,6 +2,7 @@ package speedtest
 
 import (
 	"crypto/rand"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
@@ -66,6 +67,12 @@ func HandleFakeFile(c *gin.Context) {
 	}
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Length", strconv.FormatInt(size, 10))
+	// The disposition makes the browser download the file under a
+	// readable name instead of trying to render the bytes inline: the
+	// content type is a generic binary stream and the extension is a
+	// made-up one, so the rendering is up to the browser -- and a
+	// browser that renders it shows nothing at all.
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename+".test"))
 	c.Stream(func(w io.Writer) bool {
 		buf := make([]byte, 1024*1024)
 		if _, err := rand.Read(buf); err != nil {
