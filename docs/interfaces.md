@@ -547,7 +547,20 @@ Content-Type: text/plain
 ## 6. 速率限制
 
 ### 当前实现
-- **无**: 系统当前未实现速率限制
+只有**会话创建**受限，其余接口（Ping、iPerf3、Shell 等）仍无限制：
+
+| 限制 | 配置项 | 默认值 | 超限响应 |
+|------|--------|--------|----------|
+| 每个客户端 IP 每分钟新建会话数 | `SESSION_RATE_LIMIT` | 30 | **429** `{"success":false,"error":"too many sessions"}` |
+| 同时存在的会话总数 | `MAX_SESSIONS` | 2048 | **503** `{"success":false,"error":"session limit reached"}` |
+
+- 统计窗口是**固定的一分钟窗口**（不是滑动窗口），键是 `c.ClientIP()`。
+- 两者都**只约束新建会话**：恢复一个在线会话（`?resume=<id>&token=<token>`）不受影响。
+- `0` 表示不限制；达到会话总数上限时会先清理一次过期会话再重试一次。
+- 客户端 IP 默认取 TCP 对端地址，只有 `TRUSTED_PROXIES` 中的代理所提供的
+  `X-Forwarded-For` 才会被采信——否则该头可被伪造，速率限制随之失效。
+
+详见 [session.md](./session.md) 的「会话数量限制」。
 
 ### 建议实施
 ```

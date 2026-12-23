@@ -34,6 +34,10 @@ func resetSessions(t *testing.T) {
 	t.Helper()
 	client.RemoveAllClients()
 	t.Cleanup(client.RemoveAllClients)
+	// The rate limiter counts the sessions of every address: without a
+	// reset a test would inherit the budget of an earlier one.
+	resetRateLimiter()
+	t.Cleanup(resetRateLimiter)
 }
 
 // shortenGrace shortens the session grace window so a test can observe
@@ -828,6 +832,149 @@ func TestHandleResumeUnknownIdCreatesNew(t *testing.T) {
 	// Cleanup so the test's leftover entry doesn't leak into
 	// other tests in the package.
 	client.RemoveClient(newID)
+}
+
+// TestHandleRateLimitsNewSessions pins the per-address creation rate
+// limit: the second new session of the same address is refused with 429,
+// while a resume of the live session still works (the limit applies to
+// the creation, not to the resume).
+func TestHandleRateLimitsNewSessions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{SessionRateLimit: 1, MaxSessions: 0})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	first := startSessionStream(t, router, "")
+	defer first.stop()
+
+	// The second new session of the same address is refused. The request
+	// carries a bounded context: should the server answer with a stream
+	// instead of a refusal, the request must not block the test forever.
+	refused := httptest.NewRecorder()
+	refusedCtx, refusedCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer refusedCancel()
+	router.ServeHTTP(refused, reqWithCtx(refusedCtx))
+
+	if refused.Code != http.StatusTooManyRequests {
+		t.Errorf("status = %d; want %d", refused.Code, http.StatusTooManyRequests)
+	}
+	if strings.Contains(refused.Body.String(), "SessionId") {
+		t.Errorf("the refused request emitted a SessionId; body=%q", refused.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(refused.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("the refused response is not JSON: %v; body=%q", err, refused.Body.String())
+	}
+	if payload["success"] != false {
+		t.Errorf("the refused response does not carry success=false; body=%q", refused.Body.String())
+	}
+
+	// The live session can still be resumed with its token: the limit
+	// applies to the creation only.
+	resumed := startSessionStream(t, router, "resume="+first.id+"&token="+first.token)
+	defer resumed.stop()
+	if resumed.id != first.id {
+		t.Errorf("the resume minted a new session id: got %q, want %q", resumed.id, first.id)
+	}
+}
+
+// TestHandleSessionCap pins the cap on live sessions: the second new
+// session is refused with 503, and the request succeeds again once a
+// session is released.
+func TestHandleSessionCap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{SessionRateLimit: 0, MaxSessions: 1})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	first := startSessionStream(t, router, "")
+	defer first.stop()
+
+	// A second session from another address hits the cap. The request
+	// carries a bounded context: should the server answer with a stream
+	// instead of a refusal, the request must not block the test forever.
+	refused := httptest.NewRecorder()
+	refusedCtx, refusedCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer refusedCancel()
+	req := httptest.NewRequest(http.MethodGet, "/session", http.NoBody).WithContext(refusedCtx)
+	req.RemoteAddr = "198.51.100.7:1234"
+	router.ServeHTTP(refused, req)
+
+	if refused.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d; want %d", refused.Code, http.StatusServiceUnavailable)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(refused.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("the refused response is not JSON: %v; body=%q", err, refused.Body.String())
+	}
+	if payload["success"] != false {
+		t.Errorf("the refused response does not carry success=false; body=%q", refused.Body.String())
+	}
+	if payload["error"] != "session limit reached" {
+		t.Errorf("error = %v; want %q", payload["error"], "session limit reached")
+	}
+
+	// Releasing the first session makes room again.
+	client.RemoveClient(first.id)
+
+	after := startSessionStream(t, router, "")
+	defer after.stop()
+	if after.id == "" {
+		t.Error("the session was not created after the cap was released")
+	}
+}
+
+// TestHandleResumeExpiredIDReusesID pins the id reuse: a resume id whose
+// session has expired is adopted by the new session, so the references the
+// client holds stay valid. The old session is closed.
+func TestHandleResumeExpiredIDReusesID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{SessionRateLimit: 0, MaxSessions: 0})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	first := startSessionStream(t, router, "")
+	// The handler exits; the session stays in the map for the grace
+	// window, so the entry is still there when the id is resumed.
+	first.stop()
+
+	client.ClientsMu().Lock()
+	entry := client.Clients[first.id]
+	if entry == nil {
+		client.ClientsMu().Unlock()
+		t.Fatalf("Clients[%q] missing after the first /session", first.id)
+	}
+	// Age the session past the expiry window.
+	entry.CreatedAt = time.Now().Add(-25 * time.Hour)
+	client.ClientsMu().Unlock()
+
+	second := startSessionStream(t, router, "resume="+first.id)
+	defer second.stop()
+
+	if second.id != first.id {
+		t.Errorf("the expired resume id was not reused: got %q, want %q", second.id, first.id)
+	}
+	if second.token == first.token {
+		t.Error("the new session reuses the expired session's resume token")
+	}
+	if !entry.IsClosed() {
+		t.Error("the expired session was not closed when its id was reclaimed")
+	}
 }
 
 // sessionStream is one open /session request in a test.

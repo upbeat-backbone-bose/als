@@ -71,11 +71,18 @@ func Handle(c *gin.Context) {
         }
     }
 
-    // 2. 新建路径：生成 UUID、创建会话通道、存储会话
+    // 2. 新建路径：先过每 IP 的建会话速率限制（429），再受会话总数上限约束（503）
     if clientSession == nil {
-        sessionID = uuid.New().String()
-        clientSession = client.NewSession()
-        client.AddClient(sessionID, clientSession)
+        if !allowSessionCreation(c.ClientIP()) {
+            c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "error": "too many sessions"})
+            return
+        }
+        var ok bool
+        sessionID, clientSession, ok = createSession(resumeID)
+        if !ok {
+            c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "session limit reached"})
+            return
+        }
     }
 
     // 3. 挂载本连接：旧连接被顶替，会话与在途任务不受影响
@@ -112,6 +119,24 @@ func Handle(c *gin.Context) {
 这条消息会被 `HandBack` 放回通道尾部，由新连接投递——消息不会丢。但它排在通道
 尾部，可能晚于其后已排队的消息到达（例如 PingEnd 之后才补上最后一条 Ping），
 即**顺序不保证**。要严格有序需要把通道换成带序号的每会话消息队列。
+
+**会话数量限制**（仅约束**新建**会话，恢复一个在线会话不受影响）：
+
+- **会话总数上限**：`MAX_SESSIONS`（默认 2048）。达到上限后新建会话返回 **503**
+  `{"success":false,"error":"session limit reached"}`；上限内已有会话过期被清理后，
+  请求会先清理一次过期会话再重试。
+- **每 IP 建会话速率上限**：`SESSION_RATE_LIMIT`（默认 30，即每个客户端 IP 每分钟
+  最多新建 30 个会话）。超限返回 **429** `{"success":false,"error":"too many sessions"}`；
+  统计窗口为固定的一分钟窗口。`0` 表示不限制。
+
+**客户端 IP 的来源**：速率限制以 `c.ClientIP()` 为键。它默认是 TCP 对端地址，
+只有 `TRUSTED_PROXIES` 中列出的代理所提供的 `X-Forwarded-For` 才会被采信——
+否则任何客户端都能伪造该头绕过速率限制（部署在 nginx 之后必须配置该项，
+例如 `TRUSTED_PROXIES=127.0.0.1/32`）。
+
+**会话 id 的复用**：当客户端带来的 resume id 对应的会话已经过期（会话 id 仍是合法的
+UUID 且没有在线会话占用它）时，新建会话会**沿用这个 id**，客户端手里的引用因此
+继续有效；旧会话会被关闭。id 不是合法 UUID 时（例如客户端自己编造的值）不会被沿用。
 
 <a id="session-usage-flow"></a>
 ### 2.2 使用流程

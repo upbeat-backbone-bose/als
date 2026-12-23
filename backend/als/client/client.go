@@ -403,6 +403,47 @@ func AddClient(id string, session *ClientSession) {
 	session.mu.Unlock()
 }
 
+// TryAddClient installs session under id when the caller may create a new
+// session: it refuses when a live session already holds id, or when limit > 0
+// and the map is at limit entries (limit <= 0 = unlimited). An expired entry
+// under id is reclaimed (it can no longer be resumed and is closed) so the
+// id can be reused.
+//
+// The check and the insertion happen under one lock, so two concurrent
+// callers cannot both pass the cap check and blow past it.
+func TryAddClient(id string, session *ClientSession, limit int) bool {
+	clientsMu.Lock()
+	defer clientsMu.Unlock()
+
+	existing, exists := Clients[id]
+	// An expired session can no longer be resumed, so its id is free to
+	// be reused. The entry is closed and dropped below.
+	reclaim := exists && existing.expired()
+	if exists && !reclaim {
+		return false
+	}
+
+	count := len(Clients)
+	if reclaim {
+		count--
+	}
+	if limit > 0 && count >= limit {
+		return false
+	}
+
+	if reclaim {
+		delete(Clients, id)
+		existing.Close()
+	}
+
+	Clients[id] = session
+
+	session.mu.Lock()
+	session.id = id
+	session.mu.Unlock()
+	return true
+}
+
 func GetClient(id string) (*ClientSession, bool) {
 	clientsMu.RLock()
 	defer clientsMu.RUnlock()
