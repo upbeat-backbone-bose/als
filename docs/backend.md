@@ -2,7 +2,7 @@
 
 **模块路径**: `backend/`
 
-**最后更新**: 2026-12-22
+**最后更新**: 2026-12-23
 
 ## 1. 模块概述
 
@@ -926,18 +926,41 @@ for _, str := range args {
 ### 13.2 WebSocket 认证
 
 ```go
-CheckOrigin: func(r *http.Request) bool {
+func checkOrigin(r *http.Request) bool {
     origin := r.Header.Get("Origin")
     if origin == "" {
-        return true
+        return false
     }
     u, err := url.Parse(origin)
     if err != nil {
         return false
     }
+    if u.Host == "" {
+        return false
+    }
+    if u.Scheme != "http" && u.Scheme != "https" {
+        return false
+    }
+
+    normalized := u.Scheme + "://" + u.Host
+    if list := allowedOrigins(); len(list) > 0 {
+        for _, allowed := range list {
+            if strings.EqualFold(allowed, normalized) {
+                return true
+            }
+        }
+        return false
+    }
+
     return strings.EqualFold(u.Host, r.Host)
 }
 ```
+
+**策略**:
+- **拒绝空 Origin**（浏览器握手一定携带 Origin，缺失者只可能是非浏览器客户端）
+- **未配置 `ALLOWED_ORIGINS`**：仅允许同源（Origin 的 host 必须等于请求 Host）
+- **配置了 `ALLOWED_ORIGINS`**：白名单取代同源判断，未列入的来源一律拒绝
+- 白名单项形如 `scheme://host[:port]`，比较时忽略大小写
 
 ### 13.3 会话隔离
 

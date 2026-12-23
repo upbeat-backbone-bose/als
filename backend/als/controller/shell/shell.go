@@ -16,28 +16,54 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/samlm0/als/v2/als/client"
+	"github.com/samlm0/als/v2/config"
 )
+
+// allowedOrigins returns the configured allow-list. Tests replace it;
+// production reads the loaded config (nil-safe: an unloaded config allows
+// nothing extra).
+var allowedOrigins = func() []string {
+	if config.Config == nil {
+		return nil
+	}
+	return config.Config.AllowedOrigins
+}
 
 // checkOrigin is the policy applied to WebSocket upgrade requests.
 //
-// TODO(security) - Issue #1:
-//
-//	https://github.com/upbeat-backbone-bose/als/issues
-//
-// The current implementation accepts requests with an empty
-// Origin header and trusts the Host header for cross-origin comparison.
-// Both are exploitable (CSWSH and Host-header smuggling). This must be
-// replaced by an explicit allow-list before relying on it in production
-// over the public internet.
+// With ALLOWED_ORIGINS set the Origin must exactly match a configured
+// origin (scheme + host[:port], case-insensitive). Without it the policy is
+// same-origin: the request must carry an http(s) Origin whose host equals
+// the request Host. A missing Origin is rejected -- browsers always send it
+// on a WebSocket handshake; non-browser clients are refused in both modes.
 func checkOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return true
+		return false
 	}
 	u, err := url.Parse(origin)
 	if err != nil {
 		return false
 	}
+	if u.Host == "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+
+	normalized := u.Scheme + "://" + u.Host
+	if list := allowedOrigins(); len(list) > 0 {
+		for _, allowed := range list {
+			if strings.EqualFold(allowed, normalized) {
+				return true
+			}
+		}
+		// The allow-list replaces the same-origin rule: an origin that
+		// is not listed is refused even when it is same-origin.
+		return false
+	}
+
 	return strings.EqualFold(u.Host, r.Host)
 }
 

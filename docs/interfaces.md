@@ -561,24 +561,43 @@ Content-Type: text/plain
 ## 7. CORS 配置
 
 ### WebSocket
-```javascript
-CheckOrigin: func(r *http.Request) bool {
+```go
+func checkOrigin(r *http.Request) bool {
   origin := r.Header.Get("Origin")
   if origin == "" {
-    return true
+    return false
   }
   u, err := url.Parse(origin)
   if err != nil {
     return false
   }
+  if u.Host == "" {
+    return false
+  }
+  if u.Scheme != "http" && u.Scheme != "https" {
+    return false
+  }
+
+  normalized := u.Scheme + "://" + u.Host
+ if list := allowedOrigins(); len(list) > 0 {
+   for _, allowed := range list {
+     if strings.EqualFold(allowed, normalized) {
+        return true
+      }
+    }
+    return false
+  }
+
   return strings.EqualFold(u.Host, r.Host)
 }
 ```
 
-**策略**: 
-- 允许空 Origin
-- 允许同源请求
-- 拒绝跨源请求
+**策略**:
+- **拒绝空 Origin**：浏览器在 WebSocket 握手时一定会带上 Origin，缺失 Origin 只可能来自非浏览器客户端
+- **未配置 `ALLOWED_ORIGINS` 时**：仅允许同源请求（Origin 的 host 必须等于请求的 Host）
+- **配置了 `ALLOWED_ORIGINS` 时**：白名单**取代**同源判断——未列入的来源一律拒绝，即使它与请求同源
+  （白名单项为 `scheme://host[:port]`，比较时忽略大小写）
+- **拒绝跨源请求**，也拒绝 `file://` 等非 http(s) 来源
 
 ### HTTP API
 - **无明确 CORS 头**: 默认允许同源
