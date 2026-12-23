@@ -37,7 +37,14 @@ func TestPublicBaseURLRejectsAnUnusableValue(t *testing.T) {
 	// A relative or scheme-less value would produce a broken link, and a
 	// value without a host cannot be used at all: the configuration keeps
 	// the empty default instead.
-	for _, raw := range []string{"als.example.com", "ftp://als.example.com", "/als", "://als.example.com"} {
+	for _, raw := range []string{
+		"als.example.com",
+		"ftp://als.example.com",
+		"/als",
+		"://als.example.com",
+		"http://als.example.com:8000?token=x",
+		"http://als.example.com:8000#top",
+	} {
 		withEnv(t, map[string]string{"PUBLIC_BASE_URL": raw})
 
 		Config = GetDefaultConfig()
@@ -82,6 +89,10 @@ func TestParsePublicBaseURL(t *testing.T) {
 		{raw: "http://", wantErr: true},
 		{raw: "", wantErr: true},
 		{raw: "   ", wantErr: true},
+		// A query string or a fragment would be carried into the path of
+		// every download link, so it is refused.
+		{raw: "http://als.example.com:8000?token=x", wantErr: true},
+		{raw: "http://als.example.com:8000#top", wantErr: true},
 	}
 
 	for _, tt := range tests {
