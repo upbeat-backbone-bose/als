@@ -15,7 +15,7 @@ ADD backend /app
 WORKDIR /app
 COPY --from=builder_node_js /app/dist /app/embed/ui
 
-RUN go mod tidy
+RUN go mod download
 RUN go build -o als && \
     chmod +x als
 
