@@ -64,6 +64,52 @@ func TestLoadFromEnvAllowedOriginsInvalidEntriesSkipped(t *testing.T) {
 	}
 }
 
+// TestParseAllowedOriginsRejectsUnmatchableEntries pins the entries that
+// look usable but can never match a browser Origin header: an empty host
+// (a port alone), a userinfo part, an out-of-range port, a non-ASCII host
+// and a path. Each one is skipped with a WARN, so a typo cannot silently
+// switch the shell into a mode that refuses every legitimate origin.
+func TestParseAllowedOriginsRejectsUnmatchableEntries(t *testing.T) {
+	cases := []string{
+		"https://:8443",                        // no host, only a port
+		"https://trusted.example@evil.example", // userinfo trap
+		"https://user:pw@host",                 // userinfo
+		"https://host:99999",                   // port out of range
+		"https://host:0",                       // port out of range
+		"https://host/path",                    // path
+		"https://host?q=1",                     // query
+		"https://host#frag",                    // fragment
+		"https://ex\u00e4mple.com",             // non-ASCII host
+	}
+	for _, raw := range cases {
+		if got := parseAllowedOrigins(raw); got != nil {
+			t.Errorf("parseAllowedOrigins(%q) = %v; want nil (the entry must be skipped)", raw, got)
+		}
+	}
+}
+
+// TestParseAllowedOriginsDropsDefaultPort pins that the scheme's default
+// port is dropped: the browser never sends it, so keeping it would make
+// the entry unmatchable.
+func TestParseAllowedOriginsDropsDefaultPort(t *testing.T) {
+	cases := map[string]string{
+		"https://als.example.com:443":  "https://als.example.com",
+		"http://als.example.com:80":    "http://als.example.com",
+		"https://als.example.com:8443": "https://als.example.com:8443",
+		"http://[::1]:8080":            "http://[::1]:8080",
+		"https://[::1]":                "https://[::1]",
+		// An empty port is dropped by URL normalization: the browser
+		// never sends the trailing colon either.
+		"https://host:": "https://host",
+	}
+	for raw, want := range cases {
+		got := parseAllowedOrigins(raw)
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("parseAllowedOrigins(%q) = %v; want [%q]", raw, got, want)
+		}
+	}
+}
+
 // TestLoadFromEnvAllowedOriginsEmptyIsNil pins that an unset (or fully
 // invalid) allow-list means "same-origin only", not "allow everything".
 func TestLoadFromEnvAllowedOriginsEmptyIsNil(t *testing.T) {

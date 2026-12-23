@@ -1094,21 +1094,24 @@ const setupEventSource = () => {
 **要点**:
 - `SessionToken` 事件携带该会话的 resume token，store 把它与 `SessionId` 一起保存
 - 重连时两者一起作为查询参数发送；缺少 token 时后端不会接管原会话，而是新建一个会话
-- token 只存在于内存中：刷新页面后 store 忘记它，重连会退化为新建会话（长任务随之结束）
+- token 只存在于内存中：刷新页面后 store 忘记它，重连会退化为新建会话（旧会话不再被接管：
+  它在 60s 宽限期内仍存活，宽限期届满后其长任务才被取消）
 
 ### 8.2 错误处理
 
 ```javascript
-eventSource.onerror = (error) => {
-  console.error('SSE error:', error)
+eventSource.onerror = function () {
   eventSource.close()
-  
-  // 重连逻辑
-  setTimeout(() => {
-    location.reload()
-  }, 2000)
+  // 只有从未收到过 Config 事件时才回到加载态
+  if (!ready.value) {
+    connecting.value = true
+  }
+  reconnectEventSource() // 1s 后带 ?resume=<id>&token=<token> 重连
 }
 ```
+
+store 的实际处理（`ui/src/stores/app.js`）是**重连**而不是刷新页面——刷新会丢掉 resume token，
+长任务也就断了。
 
 <a id="ui-component-interaction"></a>
 ## 9. 组件交互

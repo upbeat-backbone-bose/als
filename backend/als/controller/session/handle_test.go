@@ -953,15 +953,17 @@ func TestHandleResumeExpiredIDReusesID(t *testing.T) {
 	// window, so the entry is still there when the id is resumed.
 	first.stop()
 
-	client.ClientsMu().Lock()
-	entry := client.Clients[first.id]
-	if entry == nil {
-		client.ClientsMu().Unlock()
+	// Age the session past the expiry window. The helper takes the
+	// session's own mutex -- the one that guards CreatedAt.
+	if !client.AgeSessionForTest(first.id, 25*time.Hour) {
 		t.Fatalf("Clients[%q] missing after the first /session", first.id)
 	}
-	// Age the session past the expiry window.
-	entry.CreatedAt = time.Now().Add(-25 * time.Hour)
-	client.ClientsMu().Unlock()
+	client.ClientsMu().RLock()
+	entry := client.Clients[first.id]
+	client.ClientsMu().RUnlock()
+	if entry == nil {
+		t.Fatalf("Clients[%q] missing after the first /session", first.id)
+	}
 
 	second := startSessionStream(t, router, "resume="+first.id)
 	defer second.stop()

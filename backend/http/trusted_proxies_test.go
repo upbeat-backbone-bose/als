@@ -41,6 +41,19 @@ func clientIPOf(t *testing.T, s *Server, remoteAddr string) string {
 	return w.Body.String()
 }
 
+// TestCreateServerTrustsNoProxyByDefault pins that a freshly created
+// Server is already fail-closed, without any SetTrustedProxies call: gin
+// trusts every proxy by default, and a server that exists without an
+// explicit list must not believe an X-Forwarded-For header.
+func TestCreateServerTrustsNoProxyByDefault(t *testing.T) {
+	s := CreateServer()
+	s.GetEngine().GET("/client-ip", func(c *gin.Context) { c.String(http.StatusOK, c.ClientIP()) })
+
+	if got := clientIPOf(t, s, "10.0.0.1:1234"); got != "10.0.0.1" {
+		t.Errorf("ClientIP = %q; want 10.0.0.1 (a fresh server must trust nobody)", got)
+	}
+}
+
 // TestSetTrustedProxiesNoneTrustsNobody pins the fail-closed default: with
 // no trusted proxy the client address is the TCP peer and a spoofed
 // X-Forwarded-For header is ignored.

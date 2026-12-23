@@ -14,7 +14,7 @@ func TestPublicBaseURLDefaultsToEmpty(t *testing.T) {
 func TestPublicBaseURLIsReadFromTheEnvironment(t *testing.T) {
 	withEnv(t, map[string]string{"PUBLIC_BASE_URL": "http://als.example.com:8000"})
 
-	Config = GetDefaultConfig()
+	withConfig(t, GetDefaultConfig())
 	LoadFromEnv()
 
 	if Config.PublicBaseURL != "http://als.example.com:8000" {
@@ -25,7 +25,7 @@ func TestPublicBaseURLIsReadFromTheEnvironment(t *testing.T) {
 func TestPublicBaseURLDropsATrailingSlash(t *testing.T) {
 	withEnv(t, map[string]string{"PUBLIC_BASE_URL": "https://als.example.com/"})
 
-	Config = GetDefaultConfig()
+	withConfig(t, GetDefaultConfig())
 	LoadFromEnv()
 
 	if Config.PublicBaseURL != "https://als.example.com" {
@@ -47,7 +47,7 @@ func TestPublicBaseURLRejectsAnUnusableValue(t *testing.T) {
 	} {
 		withEnv(t, map[string]string{"PUBLIC_BASE_URL": raw})
 
-		Config = GetDefaultConfig()
+		withConfig(t, GetDefaultConfig())
 		LoadFromEnv()
 
 		if Config.PublicBaseURL != "" {
@@ -59,15 +59,16 @@ func TestPublicBaseURLRejectsAnUnusableValue(t *testing.T) {
 func TestPublicBaseURLIsIdempotent(t *testing.T) {
 	withEnv(t, map[string]string{"PUBLIC_BASE_URL": "http://als.example.com:8000"})
 
-	Config = GetDefaultConfig()
+	withConfig(t, GetDefaultConfig())
 	LoadFromEnv()
 	if Config.PublicBaseURL == "" {
 		t.Fatal("the first load did not pick the value up")
 	}
 
-	// A second load without the variable must not inherit the value.
+	// A second load without the variable must not inherit the value: the
+	// configuration is NOT reset here, so the second LoadFromEnv runs
+	// against the config the first call populated.
 	unsetenv("PUBLIC_BASE_URL")
-	Config = GetDefaultConfig()
 	LoadFromEnv()
 	if Config.PublicBaseURL != "" {
 		t.Fatalf("PublicBaseURL = %q after the variable was removed; want empty", Config.PublicBaseURL)

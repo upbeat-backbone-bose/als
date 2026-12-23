@@ -156,6 +156,12 @@ func LoadFromEnv() {
 // string or a fragment makes the entry invalid, because such an entry could
 // never match an Origin header.
 //
+// The remaining checks reject the entries that look usable but could never
+// match a browser's Origin header: an empty host, a userinfo part (the
+// "https://trusted.example@evil.example" trap), a port outside 1-65535 and
+// a non-ASCII host (the browser sends the punycode form). The scheme's
+// default port is dropped, because the browser omits it.
+//
 // An invalid entry is logged and skipped -- one bad entry does not
 // invalidate the whole list.
 func parseAllowedOrigins(raw string) []string {
@@ -170,31 +176,96 @@ func parseAllowedOrigins(raw string) []string {
 		}
 		u, err := url.Parse(entry)
 		if err != nil {
-			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: %v; skipping it", entry, err)
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: %v; skipping it", redactUserinfo(entry), err)
 			continue
 		}
 		if u.Scheme != "http" && u.Scheme != "https" {
-			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the scheme must be http or https; skipping it", entry)
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the scheme must be http or https; skipping it", redactUserinfo(entry))
 			continue
 		}
-		if u.Host == "" {
-			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the host is missing; skipping it", entry)
+		// Hostname() is the host without the port: "https://:8443" has a
+		// non-empty Host but no host at all.
+		host := u.Hostname()
+		if host == "" {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the host is missing; skipping it", redactUserinfo(entry))
 			continue
+		}
+		if u.User != nil {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a userinfo part is not allowed; skipping it", redactUserinfo(entry))
+			continue
+		}
+		if !isASCIIHost(host) {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the host must be ASCII (the browser sends the punycode form); skipping it", redactUserinfo(entry))
+			continue
+		}
+		port := u.Port()
+		if port != "" {
+			n, convErr := strconv.Atoi(port)
+			if convErr != nil || n < 1 || n > 65535 {
+				log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the port is out of range; skipping it", redactUserinfo(entry))
+				continue
+			}
+			if (u.Scheme == "http" && n == 80) || (u.Scheme == "https" && n == 443) {
+				// The browser omits the scheme's default port.
+				port = ""
+			}
 		}
 		if u.Path != "" && u.Path != "/" {
-			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a path is not allowed; skipping it", entry)
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a path is not allowed; skipping it", redactUserinfo(entry))
 			continue
 		}
 		if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a query string or a fragment is not allowed; skipping it", entry)
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a query string or a fragment is not allowed; skipping it", redactUserinfo(entry))
 			continue
 		}
-		origins = append(origins, strings.ToLower(u.Scheme+"://"+u.Host))
+		// An IPv6 literal must keep its brackets.
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		origin := u.Scheme + "://" + host
+		if port != "" {
+			origin += ":" + port
+		}
+		origins = append(origins, strings.ToLower(origin))
 	}
 	if len(origins) == 0 {
 		return nil
 	}
 	return origins
+}
+
+// isASCIIHost reports whether the host consists of ASCII characters only.
+// A non-ASCII host is sent by the browser in its punycode form, so the
+// configured spelling could never match.
+func isASCIIHost(host string) bool {
+	for _, r := range host {
+		if r > 127 {
+			return false
+		}
+	}
+	return true
+}
+
+// redactUserinfo removes the "user:password@" part of an entry so that a
+// secret in the configured value never reaches the log.
+func redactUserinfo(raw string) string {
+	scheme := ""
+	rest := raw
+	if i := strings.Index(rest, "://"); i >= 0 {
+		scheme = rest[:i+3]
+		rest = rest[i+3:]
+	}
+	authority := rest
+	tail := ""
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		authority = rest[:i]
+		tail = rest[i:]
+	}
+	at := strings.LastIndex(authority, "@")
+	if at < 0 {
+		return raw
+	}
+	return scheme + authority[at+1:] + tail
 }
 
 // parseSessionLimit parses a non-negative integer limit from the

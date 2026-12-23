@@ -142,6 +142,10 @@ func Handle(c *gin.Context) {
 			sessionID = resumeID
 		}
 	}
+	// rateLimited records whether this request already consumed a slot of
+	// the per-address creation budget: a request may create at most one
+	// session, so the budget is charged exactly once.
+	rateLimited := false
 	if clientSession == nil {
 		// New session: the address is rate limited and the total number
 		// of live sessions is capped. Both limits apply to the creation
@@ -150,6 +154,7 @@ func Handle(c *gin.Context) {
 			c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "error": "too many sessions"})
 			return
 		}
+		rateLimited = true
 		var ok bool
 		sessionID, clientSession, ok = createSession(resumeID)
 		if !ok {
@@ -160,9 +165,17 @@ func Handle(c *gin.Context) {
 
 	// Attach the connection to the session. When the session was torn
 	// down concurrently, Attach returns nil and we start a fresh
-	// session.
+	// session. That fresh session is a creation like any other, so it is
+	// charged to the per-address budget (unless this request already
+	// created a session above).
 	lease := clientSession.Attach()
 	if lease == nil {
+		if !rateLimited {
+			if !allowSessionCreation(c.ClientIP()) {
+				c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "error": "too many sessions"})
+				return
+			}
+		}
 		var ok bool
 		sessionID, clientSession, ok = createSession(sessionID)
 		if !ok {

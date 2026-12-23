@@ -93,6 +93,31 @@ func TestTryAddClientReclaimsAnExpiredSession(t *testing.T) {
 	}
 }
 
+// TestCloseIfExpiredRefusesAFreshSession pins the re-check the reclaim path
+// relies on: a session that is still inside the expiry window (a
+// connection attached in the meantime refreshed CreatedAt) must not be
+// closed, and the caller must be told so.
+func TestCloseIfExpiredRefusesAFreshSession(t *testing.T) {
+	fresh := NewSession()
+	if fresh.closeIfExpired() {
+		t.Error("closeIfExpired closed a session that is not expired")
+	}
+	if fresh.IsClosed() {
+		t.Error("a fresh session was closed")
+	}
+
+	old := NewSession()
+	old.mu.Lock()
+	old.CreatedAt = time.Now().Add(-25 * time.Hour)
+	old.mu.Unlock()
+	if !old.closeIfExpired() {
+		t.Error("closeIfExpired did not close an expired session")
+	}
+	if !old.IsClosed() {
+		t.Error("the expired session was not closed")
+	}
+}
+
 // TestTryAddClientCountsTheReclaimedEntryOnce pins that the reclaimed
 // entry does not count against the cap: the map holds one entry, not two.
 func TestTryAddClientCountsTheReclaimedEntryOnce(t *testing.T) {

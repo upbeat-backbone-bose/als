@@ -25,14 +25,16 @@ export const formatBytes = (bytes, decimals = 2, bandwidth = false) => {
     // to scale, so it is reported as zero instead of "NaN undefined".
     if (!Number.isFinite(value) || value <= 0) return '0 Bps'
     const bits = value * 8
+    // The index is clamped at both ends: a value below the first step
+    // would produce a negative index and render the unit as "undefined".
     const i = Math.min(
-      Math.floor(Math.log(bits) / Math.log(1000)),
+      Math.max(Math.floor(Math.log(bits) / Math.log(1000)), 0),
       bandwidthSizes.length - 1
     )
     return parseFloat((bits / Math.pow(1000, i)).toFixed(dm)) + ' ' + bandwidthSizes[i]
   }
 
   if (!Number.isFinite(value) || value <= 0) return '0 Bytes'
-  const i = Math.floor(Math.log(value) / Math.log(k))
+  const i = Math.min(Math.max(Math.floor(Math.log(value) / Math.log(k)), 0), sizes.length - 1)
   return parseFloat((value / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i]
 }

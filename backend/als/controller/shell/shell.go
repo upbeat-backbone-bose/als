@@ -33,9 +33,13 @@ var allowedOrigins = func() []string {
 //
 // With ALLOWED_ORIGINS set the Origin must exactly match a configured
 // origin (scheme + host[:port], case-insensitive). Without it the policy is
-// same-origin: the request must carry an http(s) Origin whose host equals
+// same-host: the request must carry an http(s) Origin whose host equals
 // the request Host. A missing Origin is rejected -- browsers always send it
 // on a WebSocket handshake; non-browser clients are refused in both modes.
+//
+// The same-host rule does NOT compare the scheme: a deployment that serves
+// both http and https on one host accepts both. ALLOWED_ORIGINS is the only
+// way to pin the scheme.
 func checkOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {

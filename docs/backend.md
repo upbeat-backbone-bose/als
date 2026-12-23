@@ -357,15 +357,40 @@ func Handle(c *gin.Context) {
             sessionID = resumeID
         }
     }
+    // 新建路径：先过每 IP 的建会话速率限制（429），再受会话总数上限约束（503）
+    rateLimited := false
     if clientSession == nil {
-        sessionID = uuid.New().String()
-        clientSession = client.NewSession()
-        client.AddClient(sessionID, clientSession)
+        if !allowSessionCreation(c.ClientIP()) {
+            c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "error": "too many sessions"})
+            return
+        }
+        rateLimited = true
+        var ok bool
+        sessionID, clientSession, ok = createSession(resumeID)
+        if !ok {
+            c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "session limit reached"})
+            return
+        }
     }
 
     // 连接挂载到会话上：旧连接被告知让位（lease 顶替），会话与在途任务不受影响
     lease := clientSession.Attach()
-    if lease == nil { /* 会话已被拆除：重新创建 */ }
+    if lease == nil {
+        // 会话在查找与挂载之间被拆除：重新创建一个（同样计入速率限制）
+        if !rateLimited {
+            if !allowSessionCreation(c.ClientIP()) {
+                c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "error": "too many sessions"})
+                return
+            }
+        }
+        var ok bool
+        sessionID, clientSession, ok = createSession(sessionID)
+        if !ok {
+            c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "session limit reached"})
+            return
+        }
+        lease = clientSession.Attach()
+    }
     defer clientSession.Detach(lease) // 连接结束 → 进入 StaleGrace 宽限期
     defer lease.Release()
 
@@ -413,8 +438,11 @@ func Handle(c *gin.Context) {
 ```
 
 **安全要点**：`buildClientConfig` 只把 `*ALSConfig` 中客户端需要的字段投影到 `ClientConfig` DTO。
-**被排除的仅是** `listen_host`/`listen_port`（`json:"-"`）与 iperf3 端口段（`Iperf3StartPort`/`Iperf3EndPort`，`json:"-"`）；
-`location`、`public_ipv4`、`public_ipv6` **会随 `Config` 事件下发**——前端 `Information.vue` 依赖它们展示「位置 / IPv4 / IPv6」。
+`ALSConfig` 上**所有**内部字段一律标记 `json:"-"`，不会进入下发载荷：`listen_host`/`listen_port`、
+iperf3 端口段（`Iperf3StartPort`/`Iperf3EndPort`）、内部开关 `speedtest_max_file_size` 与 `feature_pprof`，
+以及来源白名单与会话上限 `allowed_origins`、`max_sessions`、`session_rate_limit`、`trusted_proxies`；
+`location`、`public_ipv4`、`public_ipv6`、`public_base_url` **会随 `Config` 事件下发**——前端 `Information.vue`
+依赖它们展示「位置 / IPv4 / IPv6」。
 
 `configGetter` 是测试注入点（生产中读 `config.Config`），便于端到端测试。
 
@@ -730,7 +758,24 @@ func CreateServer() *Server {
         engine: gin.Default(),
         listen: ":8080",
     }
+    // 默认不信任任何代理：gin 默认信任全部代理，客户端地址会被 X-Forwarded-For 伪造
+    _ = e.engine.SetTrustedProxies(nil)
     return e
+}
+
+// SetTrustedProxies 配置哪些反向代理可以提供客户端地址
+// （X-Forwarded-For / X-Real-IP）。空列表 = 不信任任何代理，客户端地址即 TCP 对端；
+// 非法列表整体被拒绝，并回落到"不信任任何代理"。
+func (e *Server) SetTrustedProxies(proxies []string) error {
+    if len(proxies) == 0 {
+        return e.engine.SetTrustedProxies(nil)
+    }
+    if err := e.engine.SetTrustedProxies(proxies); err != nil {
+        // gin 会保留已解析成功的条目，所以必须显式重置
+        _ = e.engine.SetTrustedProxies(nil)
+        return err
+    }
+    return nil
 }
 
 // EnablePprof 显式开启 /debug/pprof/* 调试端点（默认不注册）
@@ -768,6 +813,9 @@ func (e *Server) Shutdown(ctx context.Context) error {
 - 设置 Gin 为 Release 模式
 - 创建默认引擎（包含 Logger、Recovery 中间件）
 - 设置监听地址
+- **默认不信任任何代理**（gin 默认信任全部代理，客户端地址会被 `X-Forwarded-For` 伪造）；
+  `backend/als/als.go` 在 `CreateServer()` 之后立即调用 `SetTrustedProxies(config.Config.TrustedProxies)`
+  安装运营方配置的可信代理列表（`TRUSTED_PROXIES`）
 - **默认不注册** `/debug/pprof/*` 调试端点；需显式调用 `EnablePprof()`（由 `ENABLE_PPROF=true` 驱动）
 - `Start()` 构造独立 `*http.Server`（带超时）并监听；重复启动返回 `server already started`
 - `Shutdown(ctx)` 按传入上下文优雅关闭

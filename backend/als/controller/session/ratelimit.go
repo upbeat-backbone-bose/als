@@ -14,9 +14,21 @@ import (
 const sessionRateWindow = time.Minute
 
 // rateWindowSweepThreshold is the number of tracked addresses above which
-// the stale windows are swept before the next lookup. Without it the map
-// would grow with every address that ever created a session.
+// the stale windows are swept. Without it the map would grow with every
+// address that ever created a session.
 const rateWindowSweepThreshold = 4096
+
+// rateWindowSweepBudget is the number of windows the sweep may examine
+// per call. The sweep must not turn every request into an O(n) scan: an
+// attacker who rotates through many client addresses could otherwise
+// make each request walk the whole map.
+const rateWindowSweepBudget = 64
+
+// rateWindowHardCap bounds the size of the tracker. When it is exceeded,
+// the oldest window is evicted -- that address loses its counter and
+// starts a fresh budget, which is a bounded loss: the cap exists to keep
+// the memory footprint finite, not to be an accounting ledger.
+const rateWindowHardCap = 8192
 
 // rateClock is the clock the rate limiter reads. It is a test seam: tests
 // move it forward to exercise the window expiry.
@@ -62,6 +74,22 @@ func maxSessions() int {
 	return cfg.MaxSessions
 }
 
+// evictOldestRateWindow drops the oldest tracked window so that the
+// tracker stays within rateWindowHardCap. The caller holds rateMu.
+func evictOldestRateWindow() {
+	var oldestKey string
+	var oldestStart time.Time
+	for key, w := range rateWindows {
+		if oldestKey == "" || w.start.Before(oldestStart) {
+			oldestKey = key
+			oldestStart = w.start
+		}
+	}
+	if oldestKey != "" {
+		delete(rateWindows, oldestKey)
+	}
+}
+
 // allowSessionCreation reports whether ip may create another session now
 // and counts it.
 //
@@ -80,9 +108,16 @@ func allowSessionCreation(ip string) bool {
 	defer rateMu.Unlock()
 
 	// Drop the windows that are older than the current one, so the map
-	// does not grow with every address that ever visited.
+	// does not grow with every address that ever visited. The sweep is
+	// bounded: it examines at most rateWindowSweepBudget entries per
+	// call, so a large map cannot turn every request into a long scan.
 	if len(rateWindows) > rateWindowSweepThreshold {
+		examined := 0
 		for key, w := range rateWindows {
+			if examined >= rateWindowSweepBudget {
+				break
+			}
+			examined++
 			if now.Sub(w.start) >= sessionRateWindow {
 				delete(rateWindows, key)
 			}
@@ -91,6 +126,9 @@ func allowSessionCreation(ip string) bool {
 
 	w, ok := rateWindows[ip]
 	if !ok || now.Sub(w.start) >= sessionRateWindow {
+		if len(rateWindows) >= rateWindowHardCap {
+			evictOldestRateWindow()
+		}
 		rateWindows[ip] = &rateWindow{start: now, count: 1}
 		return true
 	}
