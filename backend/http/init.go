@@ -84,6 +84,24 @@ func (e *Server) EnablePprof() {
 	})
 }
 
+// SetTrustedProxies configures which reverse proxies may supply the client
+// address (X-Forwarded-For / X-Real-IP). An empty list trusts no proxy: the
+// client address is then always the TCP peer. An invalid list is refused as a
+// whole and the engine falls back to trusting no proxy.
+func (e *Server) SetTrustedProxies(proxies []string) error {
+	if len(proxies) == 0 {
+		return e.engine.SetTrustedProxies(nil)
+	}
+	if err := e.engine.SetTrustedProxies(proxies); err != nil {
+		// gin keeps the entries it managed to parse when it fails, so the
+		// engine has to be reset explicitly: a half-installed list would
+		// still trust a proxy the operator did not intend to trust.
+		_ = e.engine.SetTrustedProxies(nil)
+		return err
+	}
+	return nil
+}
+
 func (e *Server) registerPprof() {
 	// The clamp is a group middleware on purpose: the handlers that read
 	// the "seconds" query parameter -- the CPU profile, the execution

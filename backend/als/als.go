@@ -26,6 +26,14 @@ var (
 func Init() {
 	aHttp := alsHttp.CreateServer()
 
+	// Only the configured proxies may supply the client address. With an
+	// empty list no proxy is trusted and the client address is always the
+	// TCP peer -- otherwise any client could spoof its address with an
+	// X-Forwarded-For header and escape the per-address rate limit.
+	if err := aHttp.SetTrustedProxies(config.Config.TrustedProxies); err != nil {
+		log.Default().Printf("WARN: invalid TRUSTED_PROXIES %v: %v; trusting no proxy", config.Config.TrustedProxies, err)
+	}
+
 	// The pprof debug endpoints are opt-in: they leak the build path and
 	// the dependency versions, and their "seconds" parameter lets an
 	// anonymous caller pin a CPU profiler on this host. Only register them
