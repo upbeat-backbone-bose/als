@@ -98,6 +98,16 @@ describe('useAppStore', () => {
     expect(store.memoryUsage).toBe('1 KB')
   })
 
+  it('formats the string payload of the MemoryUsage event', () => {
+    // Regression guard: the server sends the byte count as a string
+    // ("17930504"). The formatter used to reject every non-number, so
+    // the footer showed "0 Bytes" instead of the real usage.
+    const store = useAppStore()
+    store.source.dispatchEvent('MemoryUsage', '17930504')
+    expect(store.memoryUsage).toBe('17.1 MB')
+    expect(store.memoryUsage).not.toBe('0 Bytes')
+  })
+
   // ---------- EventSource edge cases ----------
 
   it('keeps the latest SessionId value on repeated events', () => {

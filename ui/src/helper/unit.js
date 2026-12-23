@@ -4,6 +4,15 @@ export const formatBytes = (bytes, decimals = 2, bandwidth = false) => {
   const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB']
   const bandwidthSizes = ['Bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps', 'Pbs', 'Ebps', 'Zbps', 'Ybps']
 
+  // The value may arrive as a numeric string: the SSE handlers hand the
+  // raw payload over ("17930504") and the traffic counters are stored as
+  // strings too. Number.isFinite() is false for those, so the value has
+  // to be coerced before it is checked -- otherwise every string
+  // collapses to "0 Bytes" and the traffic graph shows nothing.
+  // Number(null) and Number('') are 0, Number(undefined) and
+  // Number('abc') are NaN: both render as the "no value" fallback.
+  const value = Number(bytes)
+
   if (bandwidth) {
     // Bandwidth is bits per second on a decimal ladder (1 Kbps = 1000
     // bits/s). The magnitude must be the one of the *bits*, and the
@@ -14,8 +23,8 @@ export const formatBytes = (bytes, decimals = 2, bandwidth = false) => {
     // A rate of zero is "0 Bps", not "0 Bytes"; a negative or
     // non-finite rate (an interface counter that reset) has no unit
     // to scale, so it is reported as zero instead of "NaN undefined".
-    if (!Number.isFinite(bytes) || bytes <= 0) return '0 Bps'
-    const bits = bytes * 8
+    if (!Number.isFinite(value) || value <= 0) return '0 Bps'
+    const bits = value * 8
     const i = Math.min(
       Math.floor(Math.log(bits) / Math.log(1000)),
       bandwidthSizes.length - 1
@@ -23,7 +32,7 @@ export const formatBytes = (bytes, decimals = 2, bandwidth = false) => {
     return parseFloat((bits / Math.pow(1000, i)).toFixed(dm)) + ' ' + bandwidthSizes[i]
   }
 
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 Bytes'
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i]
+  if (!Number.isFinite(value) || value <= 0) return '0 Bytes'
+  const i = Math.floor(Math.log(value) / Math.log(k))
+  return parseFloat((value / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i]
 }

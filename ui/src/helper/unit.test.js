@@ -57,4 +57,25 @@ describe('formatBytes', () => {
     expect(formatBytes(-1, 2, true)).not.toContain('undefined')
     expect(formatBytes(Number.NaN, 2)).not.toContain('undefined')
   })
+
+  it('formats a numeric string like the number it holds', () => {
+    // Regression guard: the SSE handlers hand the raw payload over as a
+    // string ("17930504"), and the traffic counters are stored as
+    // strings too. Number.isFinite() is false for those, so every such
+    // value collapsed to "0 Bytes" and the traffic graph showed
+    // nothing.
+    expect(formatBytes('1048576')).toBe('1 MB')
+    expect(formatBytes('125000', 2, true)).toBe('1 Mbps')
+    expect(formatBytes('17930504')).toBe('17.1 MB')
+    expect(formatBytes('0')).toBe('0 Bytes')
+    expect(formatBytes('0', 2, true)).toBe('0 Bps')
+  })
+
+  it('reports an unusable value as 0 Bytes', () => {
+    expect(formatBytes('abc')).toBe('0 Bytes')
+    expect(formatBytes(undefined)).toBe('0 Bytes')
+    expect(formatBytes(null)).toBe('0 Bytes')
+    expect(formatBytes('abc')).not.toContain('undefined')
+    expect(formatBytes('abc', 2, true)).toBe('0 Bps')
+  })
 })

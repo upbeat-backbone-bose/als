@@ -163,7 +163,9 @@ export const useAppStore = defineStore('app', () => {
     })
 
     eventSource.addEventListener('MemoryUsage', (e) => {
-      memoryUsage.value = formatBytes(e.data)
+      // The payload is the raw byte count as a string; it is converted
+      // here so the store holds a number and not the raw event data.
+      memoryUsage.value = formatBytes(Number(e.data))
     })
 
     eventSource.onerror = function () {
