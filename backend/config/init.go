@@ -35,6 +35,23 @@ const MaxSupportedSpeedtestFileSize int64 = 1024 * 1024 * 1024
 // anonymous request can push out of the host.
 const DefaultSpeedtestMaxFileSize int64 = MaxSupportedSpeedtestFileSize
 
+// DefaultMaxSessions is the number of concurrent sessions a server keeps
+// before it refuses to mint new ones (HTTP 503).
+//
+// The cap bounds the memory a single anonymous visitor can pin: every live
+// session holds a channel, a context and its pending requests. Zero means
+// unlimited, which is what an operator who knows the traffic pattern opts
+// into explicitly.
+const DefaultMaxSessions = 2048
+
+// DefaultSessionRateLimit is the number of new sessions one client address
+// may create per minute.
+//
+// A browser opens a session per tab and a crawler opens one per request, so
+// the limit only bites when a single address is creating sessions in bulk.
+// Zero means unlimited.
+const DefaultSessionRateLimit = 30
+
 type ALSConfig struct {
 	ListenHost string `json:"-"`
 	ListenPort string `json:"-"`
@@ -92,6 +109,29 @@ type ALSConfig struct {
 	// json:"-" for the same reason ListenHost / ListenPort / the iperf3
 	// port range do -- it must never reach the client-facing projection.
 	FeaturePprof bool `json:"-"`
+
+	// AllowedOrigins is the allow-list of origins that may open the shell
+	// WebSocket, in the normalized "scheme://host[:port]" form. It is
+	// json:"-" because it is an internal limit: it must never reach the
+	// client-facing projection.
+	//
+	// An empty list means same-origin only: the upgrade request has to
+	// carry an Origin whose host equals the request Host.
+	AllowedOrigins []string `json:"-"`
+
+	// MaxSessions caps the number of live sessions. Zero means unlimited.
+	// Internal limit, never exposed to clients.
+	MaxSessions int `json:"-"`
+
+	// SessionRateLimit caps the number of new sessions one client address
+	// may create per minute. Zero means unlimited. Internal limit, never
+	// exposed to clients.
+	SessionRateLimit int `json:"-"`
+
+	// TrustedProxies lists the IPs / CIDRs whose X-Forwarded-For header is
+	// believed. An empty list trusts no proxy: the client address is
+	// always the TCP peer. Internal limit, never exposed to clients.
+	TrustedProxies []string `json:"-"`
 }
 
 func GetDefaultConfig() *ALSConfig {
@@ -107,6 +147,9 @@ func GetDefaultConfig() *ALSConfig {
 		PublicIPv6:        "",
 
 		SpeedtestMaxFileSize: DefaultSpeedtestMaxFileSize,
+
+		MaxSessions:      DefaultMaxSessions,
+		SessionRateLimit: DefaultSessionRateLimit,
 
 		FeaturePing:            true,
 		FeatureShell:           true,

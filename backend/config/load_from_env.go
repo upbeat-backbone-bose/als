@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -126,9 +127,123 @@ func LoadFromEnv() {
 	// is derived from the raw list by SpeedtestFiles() on every use.
 	logDroppedSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 
+	// The origin allow-list of the shell WebSocket. It is reset first so
+	// LoadFromEnv stays idempotent: a call that follows an earlier call with
+	// ALLOWED_ORIGINS set must not inherit that list when the variable is
+	// gone or malformed.
+	Config.AllowedOrigins = parseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"))
+
+	// The session cap and the per-address creation rate limit. Both are
+	// reset first, for the same idempotency reason.
+	Config.MaxSessions = parseSessionLimit("MAX_SESSIONS", DefaultMaxSessions)
+	Config.SessionRateLimit = parseSessionLimit("SESSION_RATE_LIMIT", DefaultSessionRateLimit)
+
+	// The reverse proxies whose X-Forwarded-For is believed. Reset first,
+	// for the same idempotency reason.
+	Config.TrustedProxies = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+
 	if !IsInternalCall {
 		log.Default().Println("Loading config from environment variables...")
 	}
+}
+
+// parseAllowedOrigins parses the ALLOWED_ORIGINS value into the normalized
+// origin list.
+//
+// Every entry has to be an absolute http(s) URL with a host: the origin of a
+// WebSocket handshake is compared against it as "scheme://host[:port]". A
+// single trailing slash is accepted and dropped; any other path, a query
+// string or a fragment makes the entry invalid, because such an entry could
+// never match an Origin header.
+//
+// An invalid entry is logged and skipped -- one bad entry does not
+// invalidate the whole list.
+func parseAllowedOrigins(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var origins []string
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		u, err := url.Parse(entry)
+		if err != nil {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: %v; skipping it", entry, err)
+			continue
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the scheme must be http or https; skipping it", entry)
+			continue
+		}
+		if u.Host == "" {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: the host is missing; skipping it", entry)
+			continue
+		}
+		if u.Path != "" && u.Path != "/" {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a path is not allowed; skipping it", entry)
+			continue
+		}
+		if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			log.Default().Printf("WARN: invalid ALLOWED_ORIGINS entry %q: a query string or a fragment is not allowed; skipping it", entry)
+			continue
+		}
+		origins = append(origins, strings.ToLower(u.Scheme+"://"+u.Host))
+	}
+	if len(origins) == 0 {
+		return nil
+	}
+	return origins
+}
+
+// parseSessionLimit parses a non-negative integer limit from the
+// environment. An unparsable or negative value is logged and the default is
+// kept: a limit that silently became zero would disable the protection it
+// was meant to provide.
+func parseSessionLimit(name string, def int) int {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		log.Default().Printf("WARN: invalid %s %q; keeping %d", name, v, def)
+		return def
+	}
+	return n
+}
+
+// parseTrustedProxies parses the TRUSTED_PROXIES value into the list of
+// proxy addresses whose X-Forwarded-For header is believed.
+//
+// An entry is either a single IP address or a CIDR block. An entry that is
+// neither is logged and skipped -- one bad entry does not invalidate the
+// whole list.
+func parseTrustedProxies(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var proxies []string
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if net.ParseIP(entry) != nil {
+			proxies = append(proxies, entry)
+			continue
+		}
+		if _, _, err := net.ParseCIDR(entry); err == nil {
+			proxies = append(proxies, entry)
+			continue
+		}
+		log.Default().Printf("WARN: invalid TRUSTED_PROXIES entry %q: it is neither an IP address nor a CIDR block; skipping it", entry)
+	}
+	if len(proxies) == 0 {
+		return nil
+	}
+	return proxies
 }
 
 // parsePublicBaseURL validates the configured base address and returns it

@@ -271,6 +271,16 @@ func LoadFromEnv() {
     // （前端下拉框使用的是过滤后的有效列表 config.SpeedtestFiles()）
     logDroppedSpeedtestFiles(Config.SpeedtestFileList, MaxSpeedtestFileSize())
 
+    // Shell WebSocket 的来源白名单（先重置，保证 LoadFromEnv 幂等）
+    Config.AllowedOrigins = parseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"))
+
+    // 会话上限与每 IP 建会话速率上限（先重置，保证 LoadFromEnv 幂等）
+    Config.MaxSessions = parseSessionLimit("MAX_SESSIONS", DefaultMaxSessions)
+    Config.SessionRateLimit = parseSessionLimit("SESSION_RATE_LIMIT", DefaultSessionRateLimit)
+
+    // 可信反向代理列表（先重置，保证 LoadFromEnv 幂等）
+    Config.TrustedProxies = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+
     // 日志
     if !IsInternalCall {
         log.Default().Println("Loading config from environment variables...")
@@ -303,6 +313,10 @@ func LoadFromEnv() {
 | `UTILITIES_MTR` | bool | true | MTR 开关 |
 | `UTILITIES_FILESPEEDTEST` | bool | true | 文件测速开关 |
 | `UTILITIES_TRACEROUTE` | bool | true | Traceroute 开关 |
+| `ALLOWED_ORIGINS` | string | "" | 允许建立 Shell WebSocket 的来源白名单，逗号分隔的 `scheme://host[:port]`；**未设置时仅允许同源**（请求 Origin 的 host 必须等于请求 Host） |
+| `MAX_SESSIONS` | int | 2048 | 同时存在的会话数上限，超过后新建会话返回 503；`0` 表示不限制 |
+| `SESSION_RATE_LIMIT` | int | 30 | 每个客户端 IP 每分钟可新建的会话数，超限返回 429；`0` 表示不限制 |
+| `TRUSTED_PROXIES` | string | "" | 可信反向代理列表，逗号分隔的 IP 或 CIDR；其 `X-Forwarded-For` 会被采信；**未设置时不信任任何代理**，客户端 IP 即 TCP 对端（部署在 nginx 之后请填 `127.0.0.1/32`） |
 
 **注意**: 
 - `SPEEDTEST_FILE_LIST` 使用空格分隔多个值；档位写法大小写敏感（`1MB` 有效，`1mb` 无效）
@@ -316,6 +330,14 @@ func LoadFromEnv() {
 - 数字值使用字符串表示，自动转换
 - `PUBLIC_BASE_URL` 必须是绝对 `http`/`https` 地址（端口非默认时必须写明，如 `http://als.example.com:8000`）；
   末尾的 `/` 会被去掉；非法值会记 WARN 并忽略（链接继续用探测到的公网 IP）
+- `ALLOWED_ORIGINS` 的每一项必须是绝对 `http`/`https` 地址且带 host；末尾的单个 `/` 会被去掉；
+  带路径、查询串或片段的条目非法（记 WARN 并跳过）；大小写会被归一为小写
+- 白名单**非空时取代同源判断**：未列入的来源一律拒绝，即使它与请求同源
+- `MAX_SESSIONS` 与 `SESSION_RATE_LIMIT` 接受非负整数；非法值或负数会记 WARN 并保留默认值（不会静默变成"不限制"）；
+  `0` 表示不限制
+- `TRUSTED_PROXIES` 的每一项必须是单个 IP 或 CIDR 网段；非法项会记 WARN 并跳过；
+  未设置时不信任任何代理，客户端 IP 就是 TCP 对端 —— 部署在 nginx 之后必须显式填入代理地址，
+  否则每个客户端都会共享 nginx 的地址，速率限制随之失效
 
 ## 5. 地理位置获取
 
