@@ -2,7 +2,7 @@
 
 **类别**: 核心概念
 
-**最后更新**: 2026-12-04
+**最后更新**: 2026-12-23
 
 ## 1. 概述
 
@@ -297,6 +297,7 @@ type ClientConfig struct {
     Location               string   `json:"location"`
     PublicIPv4             string   `json:"public_ipv4"`
     PublicIPv6             string   `json:"public_ipv6"`
+    PublicBaseURL          string   `json:"public_base_url"`
     SpeedtestFileList      []string `json:"speedtest_files"`
     SponsorMessage         string   `json:"sponsor_message"`
     FeaturePing            bool     `json:"feature_ping"`
@@ -310,9 +311,10 @@ type ClientConfig struct {
     FeatureIfaceTraffic    bool     `json:"feature_iface_traffic"`
 }
 
-> `location` / `public_ipv4` / `public_ipv6` **会随 `Config` 事件下发给客户端**（前端 `Information.vue`
-> 依赖它们展示「位置 / IPv4 / IPv6」）。**被排除的仅是** `listen_host` / `listen_port` 与
-> iperf3 端口段（`json:"-"`）。
+> `location` / `public_ipv4` / `public_ipv6` / `public_base_url` **会随 `Config` 事件下发给客户端**
+> （前端 `Information.vue` 依赖前三者展示「位置 / IPv4 / IPv6」；`FileSpeedtest.vue` 依赖
+> `public_base_url` 拼出绝对下载链接，该值为空时回退到探测到的公网 IP / IPv6）。**被排除的仅是**
+> `listen_host` / `listen_port` 与 iperf3 端口段（`json:"-"`）。
 
 func Handle(c *gin.Context) {
     clientCfg := buildClientConfig(config.Config, c.ClientIP())
