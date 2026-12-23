@@ -1,6 +1,6 @@
 # 接口文档
 
-**最后更新**: 2026-12-04
+**最后更新**: 2026-12-23
 
 ## 1. 概述
 
@@ -60,6 +60,7 @@ data: {
   "my_ip": "客户端 IP",
   "location": "服务器位置描述",
   "public_ipv4": "公网 IPv4",
+  "public_base_url": "http://als.example.com:8000",
   "public_ipv6": "公网 IPv6",
   "speedtest_files": ["1MB", "10MB", "100MB", "1GB"],
   "sponsor_message": "赞助商信息",
@@ -76,6 +77,8 @@ data: {
 ```
 
 **字段裁剪说明**：服务端通过 `ClientConfig` DTO 投影后再下发，**被排除的仅是** `listen_host`、`listen_port`、iperf3 端口段（`iperf3_start_port` / `iperf3_end_port`）这些运维端口范围，以及两个内部开关 `speedtest_max_file_size` 与 `feature_pprof`（在 `ALSConfig` 上标记为 `json:"-"`，不会出现在下发载荷里）（`backend/als/controller/session/session.go:20-36`）。`location`、`public_ipv4`、`public_ipv6` **会正常下发给客户端**——前端 `Information.vue` 依赖它们渲染「位置 / IPv4 / IPv6」三项。
+
+`public_base_url` 是**可选**的：运营方通过 `PUBLIC_BASE_URL` 声明的对外可达地址（为空时不下发该字段的实际值，即空串）。前端用它拼接文件测速的绝对链接——自动探测的公网 IP 并不一定对所有客户端可达（NAT、隧道、CDN 后面的服务器是对域名应答，而不是对 ipify 报告的地址应答）。
 
 **事件 3 - InterfaceCache**:
 ```
@@ -289,6 +292,7 @@ ws.onmessage = (event) => {
 **响应**: 
 - Content-Type: `application/octet-stream`
 - Content-Length: 文件大小
+- Content-Disposition: `attachment; filename="<档位>.test"`（浏览器按附件下载，不会把字节流当页面渲染）
 
 **说明**: 
 - 文件大小从 `SPEEDTEST_FILE_LIST` 配置，并受 `SPEEDTEST_MAX_FILE_SIZE` 约束（超过上限的档位在加载配置时即被剔除，不会出现在 `speedtest_files` 里）
