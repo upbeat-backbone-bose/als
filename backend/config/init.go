@@ -62,6 +62,17 @@ type ALSConfig struct {
 	// against this cap.
 	SpeedtestMaxFileSize int64 `json:"-"`
 
+	// PublicBaseURL is the externally reachable base address of this
+	// server ("http://als.example.com:8000"). The UI uses it for the
+	// links it builds as absolute URLs -- the file speedtest links --
+	// because the auto-detected public IP is not reachable from every
+	// client: a server behind NAT, behind a tunnel or behind a CDN
+	// answers on its domain, not on the address ipify reports.
+	//
+	// Empty means "derive the links from the detected public IP", which
+	// is the behaviour of the deployments that never set it.
+	PublicBaseURL string `json:"public_base_url"`
+
 	SponsorMessage string `json:"sponsor_message"`
 
 	FeaturePing            bool `json:"feature_ping"`
