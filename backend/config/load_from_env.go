@@ -137,7 +137,9 @@ func LoadFromEnv() {
 // The address has to be an absolute http(s) URL with a host: the UI
 // concatenates it with the path of a download link, so a relative or
 // scheme-less value would produce a broken link. A trailing slash is
-// dropped, because the links are built as "<base>/session/...".
+// dropped, because the links are built as "<base>/session/...". A query
+// string or a fragment is rejected: the links would carry it into the
+// path of every download.
 func parsePublicBaseURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	trimmed = strings.TrimRight(trimmed, "/")
@@ -153,6 +155,9 @@ func parsePublicBaseURL(raw string) (string, error) {
 	}
 	if parsed.Host == "" {
 		return "", errors.New("the value has no host")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("the value must not carry a query string or a fragment")
 	}
 	return trimmed, nil
 }
