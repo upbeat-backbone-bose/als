@@ -35,8 +35,11 @@ const handleTrafficUpdate = (e) => {
   }
 
   let iface = interfaces.value[ifaceName]
-  iface.receive = data[2]
-  iface.send = data[3]
+  // The counters arrive as strings (the event payload is comma
+  // separated); they are converted here so the delta arithmetic and the
+  // formatter both work on numbers.
+  iface.receive = Number(data[2])
+  iface.send = Number(data[3])
   updateSerieByInterface(ifaceName, iface, new Date(time * 1000))
 }
 
