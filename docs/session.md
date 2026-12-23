@@ -2,7 +2,7 @@
 
 **类别**: 核心概念
 
-**最后更新**: 2026-12-22
+**最后更新**: 2026-12-23
 
 ## 1. 概述
 
@@ -33,38 +33,59 @@ ALS 使用基于内存的会话管理机制，用于在无状态 HTTP 环境中�
 ```
 
 **SSE 重连（resume）**:
-`GET /session?resume=<sessionId>` 会**复用同一个会话对象**（同一个 `ClientSession`、同一个消息
-channel、同一个生命周期），并保持同一个 session id（`backend/als/controller/session/session.go` 的
-Resume 路径）。旧的 SSE 连接会被"顶替"（lease takeover）并自行退出，但**会话本身与在途的长任务
-不受影响**。前端在 EventSource 断线重连时应带上原 session id，避免重复创建会话。前端实现见
+`GET /session?resume=<sessionId>&token=<token>` 会**复用同一个会话对象**（同一个 `ClientSession`、
+同一个消息 channel、同一个生命周期），并保持同一个 session id（`backend/als/controller/session/session.go`
+的 Resume 路径）。旧的 SSE 连接会被"顶替"（lease takeover）并自行退出，但**会话本身与在途的长任务
+不受影响**。前端在 EventSource 断线重连时应带上原 session id 与 token，避免重复创建会话。前端实现见
 [ui.md](./ui.md) 的「8. SSE 连接管理」。
+
+**resume token**:
+session id 本身**不是凭据**——任何拿到它的人都能接管会话。因此每个会话在创建时都会生成一个
+随机的 resume token（32 字节，hex 编码），并通过 SSE 事件 `SessionToken` 下发给客户端；
+**只有它会出现在该会话自己的 SSE 流里**。恢复会话时必须同时带上 id 与 token：
+
+- token 缺失或与该会话不匹配 → **不接管**该在线会话，请求按"新建会话"处理（发放新的 id 与新的 token）
+- 匹配 → 复用原会话，并再次下发同一个 token（刷新页面的客户端没有记忆，会直接开始新会话）
+
+**注意**：token 通过查询参数传递（`?token=...`），因此 **`/session` 的访问日志属于敏感信息**，
+不应在日志中留存或对外公开。
 
 **断线与宽限期**:
 会话的生命周期与 SSE 连接**解耦**。连接断开时，会话在 `client.StaleGrace`（默认 60s）宽限期内
 继续存活——期间在途的长任务（iperf3、librespeed 上传、shell）继续运行，客户端重连并带上
-`?resume=<sessionId>` 即可接管回来。宽限期届满仍未重连，会话被拆除（teardown）：在途 ctx 被取消，
-会话从内存 Map 中移除。
+`?resume=<sessionId>&token=<token>` 即可接管回来。宽限期届满仍未重连，会话被拆除（teardown）：
+在途 ctx 被取消，会话从内存 Map 中移除。
 
 **代码实现** (`backend/als/controller/session/session.go`):
 
 ```go
 func Handle(c *gin.Context) {
-    // 1. 生成 UUID（或在 ?resume= 时复用已有会话对象）
-    uuid := uuid.New().String()
+    // 1. 恢复路径：只有同时带上 session id 与该会话的 resume token
+    //    才会复用已有会话对象；否则一律按新建会话处理
+    resumeID := c.Query("resume")
+    resumeToken := c.Query("token")
+    if resumeID != "" {
+        if old, ok := client.GetClient(resumeID); ok && old.MatchesResumeToken(resumeToken) {
+            clientSession = old
+            sessionID = resumeID
+        }
+    }
 
-    // 2. 创建会话通道
-    clientSession := client.NewSession()
+    // 2. 新建路径：生成 UUID、创建会话通道、存储会话
+    if clientSession == nil {
+        sessionID = uuid.New().String()
+        clientSession = client.NewSession()
+        client.AddClient(sessionID, clientSession)
+    }
 
-    // 3. 存储会话
-    client.AddClient(uuid, clientSession)
-
-    // 4. 挂载本连接：旧连接被顶替，会话与在途任务不受影响
+    // 3. 挂载本连接：旧连接被顶替，会话与在途任务不受影响
     lease := clientSession.Attach()
     defer clientSession.Detach(lease)
     defer lease.Release()
 
-    // 5. 通过 SSE 推送会话 ID
-    c.SSEvent("SessionId", uuid)
+    // 4. 通过 SSE 推送会话 ID 与 resume token
+    c.SSEvent("SessionId", sessionID)
+    c.SSEvent("SessionToken", clientSession.ResumeToken())
     c.SSEvent("Config", configJson)
     c.SSEvent("InterfaceCache", interfaceCacheJson)
     

@@ -344,12 +344,15 @@ backend/als/controller/
 **关键代码**:
 ```go
 func Handle(c *gin.Context) {
-    // ?resume=<id> 命中存活会话时复用同一个会话对象（同一 channel / 生命周期）
+    // ?resume=<id>&token=<token> 命中存活会话时复用同一个会话对象
+    // （同一 channel / 生命周期）。session id 不是凭据：token 不匹配时
+    // 不接管该在线会话，直接按新建会话处理。
     resumeID := c.Query("resume")
+    resumeToken := c.Query("token")
     var sessionID string
     var clientSession *client.ClientSession
     if resumeID != "" {
-        if old, ok := client.GetClient(resumeID); ok {
+        if old, ok := client.GetClient(resumeID); ok && old.MatchesResumeToken(resumeToken) {
             clientSession = old
             sessionID = resumeID
         }
@@ -369,8 +372,12 @@ func Handle(c *gin.Context) {
     c.Writer.Header().Set("Content-Type", "text/event-stream")
     c.Writer.Header().Set("Cache-Control", "no-cache")
     c.Writer.Header().Set("Connection", "keep-alive")
-    c.SSEvent("SessionId", uuid)
+    c.SSEvent("SessionId", sessionID)
+    // resume token：只会出现在该会话自己的 SSE 流里，客户端恢复会话时必须带回
+    c.SSEvent("SessionToken", clientSession.ResumeToken())
 
+    // 客户端 IP：默认取 TCP 对端，只有 TRUSTED_PROXIES 中的代理才可提供
+    // X-Forwarded-For（否则该头可被伪造，速率限制与 my_ip 都会失效）
     clientCfg := buildClientConfig(configGetter(), c.ClientIP())
     configJson, err := json.Marshal(clientCfg)
     if err != nil {

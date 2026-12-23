@@ -2,6 +2,9 @@ package client
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"sync"
 	"time"
 )
@@ -104,6 +107,11 @@ type ClientSession struct {
 	lease *Lease
 	timer *time.Timer
 
+	// resumeToken is the secret a client has to present to resume this
+	// session. It is generated once, at session creation, and never
+	// changes: the session id alone is not a credential.
+	resumeToken string
+
 	// done is closed by Close to signal that the session has been torn
 	// down. It is the session's lifetime signal: every context derived
 	// through GetContext is cancelled when it is closed.
@@ -113,11 +121,48 @@ type ClientSession struct {
 }
 
 // NewSession creates a session with the standard channel capacity.
+//
+// The session also gets a resume token: a random secret that only reaches
+// the client through the SSE stream of this very session. The session id
+// alone is not a credential -- anybody who learns it could otherwise take
+// over the session and read its events.
 func NewSession() *ClientSession {
 	return &ClientSession{
-		Channel:   make(chan *Message, 64),
-		CreatedAt: time.Now(),
+		Channel:     make(chan *Message, 64),
+		CreatedAt:   time.Now(),
+		resumeToken: newResumeToken(),
 	}
+}
+
+// newResumeToken returns a random 256-bit secret, hex encoded.
+//
+// crypto/rand.Read never fails on the platforms this project supports (Go
+// documents it as always succeeding); a failure would mean the process has
+// no usable entropy source, and a session without a secret would be
+// unresumable, so the generator panics instead of degrading.
+func newResumeToken() string {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		panic("client: cannot read random bytes for the resume token: " + err.Error())
+	}
+	return hex.EncodeToString(buf)
+}
+
+// ResumeToken returns the secret a client has to present to resume this
+// session. It is safe to call on a session without a secret (a bare struct
+// literal): the empty string matches nothing.
+func (c *ClientSession) ResumeToken() string {
+	return c.resumeToken
+}
+
+// MatchesResumeToken reports whether token is this session's resume
+// secret. A session without a secret (a bare struct literal) matches
+// nothing.
+func (c *ClientSession) MatchesResumeToken(token string) bool {
+	if c.resumeToken == "" || token == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(c.resumeToken), []byte(token)) == 1
 }
 
 // ensureDone lazily creates the done channel. Idempotent and safe

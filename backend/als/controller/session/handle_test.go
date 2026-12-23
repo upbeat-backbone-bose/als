@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -454,11 +455,14 @@ func TestHandleStreamsKeepaliveCommentFrames(t *testing.T) {
 }
 
 // TestHandleResumeReusesSession verifies the resume path: a /session
-// request carrying ?resume=<id> for a still-live session must reuse
-// that id AND the very same session object -- same message channel,
-// same lifetime. The old SSE handler is told to step down through the
-// lease takeover; the session itself (and the work running under it)
-// stays untouched.
+// request carrying ?resume=<id>&token=<token> for a still-live session
+// must reuse that id AND the very same session object -- same message
+// channel, same lifetime. The old SSE handler is told to step down
+// through the lease takeover; the session itself (and the work running
+// under it) stays untouched.
+//
+// The token is part of the resume: it is the credential that proves the
+// caller owns the session.
 func TestHandleResumeReusesSession(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	stubConfigGetter(t, &config.ALSConfig{})
@@ -484,20 +488,25 @@ func TestHandleResumeReusesSession(t *testing.T) {
 		router.ServeHTTP(firstWriter, reqWithCtx(firstCtx))
 	}()
 
-	// Wait for the first handler to publish its SessionId.
+	// Wait for the first handler to publish its SessionId and its
+	// resume token.
 	var firstSessionID string
+	var firstToken string
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if id := parseSSEEvent(t, firstBody.String(), "SessionId"); id != "" {
+		id := parseSSEEvent(t, firstBody.String(), "SessionId")
+		token := parseSSEEvent(t, firstBody.String(), "SessionToken")
+		if id != "" && token != "" {
 			firstSessionID = id
+			firstToken = token
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if firstSessionID == "" {
+	if firstSessionID == "" || firstToken == "" {
 		firstCancel()
 		<-firstDone
-		t.Fatalf("first /session never emitted SessionId; body=%q", firstBody.String())
+		t.Fatalf("first /session never emitted SessionId/SessionToken; body=%q", firstBody.String())
 	}
 
 	client.ClientsMu().RLock()
@@ -519,7 +528,7 @@ func TestHandleResumeReusesSession(t *testing.T) {
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
-		req := httptest.NewRequest(http.MethodGet, "/session?resume="+firstSessionID, http.NoBody).WithContext(secondCtx)
+		req := httptest.NewRequest(http.MethodGet, "/session?resume="+firstSessionID+"&token="+firstToken, http.NoBody).WithContext(secondCtx)
 		router.ServeHTTP(secondWriter, req)
 	}()
 
@@ -615,18 +624,22 @@ func TestResumeDoesNotCancelInflightWork(t *testing.T) {
 	}()
 
 	var firstSessionID string
+	var firstToken string
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if id := parseSSEEvent(t, firstBody.String(), "SessionId"); id != "" {
+		id := parseSSEEvent(t, firstBody.String(), "SessionId")
+		token := parseSSEEvent(t, firstBody.String(), "SessionToken")
+		if id != "" && token != "" {
 			firstSessionID = id
+			firstToken = token
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if firstSessionID == "" {
+	if firstSessionID == "" || firstToken == "" {
 		firstCancel()
 		<-firstDone
-		t.Fatalf("first /session never emitted SessionId; body=%q", firstBody.String())
+		t.Fatalf("first /session never emitted SessionId/SessionToken; body=%q", firstBody.String())
 	}
 
 	client.ClientsMu().RLock()
@@ -651,7 +664,7 @@ func TestResumeDoesNotCancelInflightWork(t *testing.T) {
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
-		req := httptest.NewRequest(http.MethodGet, "/session?resume="+firstSessionID, http.NoBody).WithContext(secondCtx)
+		req := httptest.NewRequest(http.MethodGet, "/session?resume="+firstSessionID+"&token="+firstToken, http.NoBody).WithContext(secondCtx)
 		router.ServeHTTP(secondWriter, req)
 	}()
 
@@ -815,4 +828,182 @@ func TestHandleResumeUnknownIdCreatesNew(t *testing.T) {
 	// Cleanup so the test's leftover entry doesn't leak into
 	// other tests in the package.
 	client.RemoveClient(newID)
+}
+
+// sessionStream is one open /session request in a test.
+type sessionStream struct {
+	// id is the session id the handler published.
+	id string
+	// token is the resume token the handler published.
+	token string
+	// done is closed when the handler returned.
+	done chan struct{}
+	// stop cancels the request and waits for the handler to exit.
+	stop func()
+}
+
+// startSessionStream opens a /session request in the background and waits
+// until the handler published its SessionId and its resume token.
+func startSessionStream(t *testing.T, router *gin.Engine, query string) *sessionStream {
+	t.Helper()
+
+	body := &threadSafeBuffer{}
+	writer := &safeResponseRecorder{ResponseRecorder: httptest.NewRecorder(), buf: body}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		url := "/session"
+		if query != "" {
+			url += "?" + query
+		}
+		req := httptest.NewRequest(http.MethodGet, url, http.NoBody).WithContext(ctx)
+		router.ServeHTTP(writer, req)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		id := parseSSEEvent(t, body.String(), "SessionId")
+		tok := parseSSEEvent(t, body.String(), "SessionToken")
+		if id != "" && tok != "" {
+			return &sessionStream{
+				id:    id,
+				token: tok,
+				done:  done,
+				stop: func() {
+					cancel()
+					select {
+					case <-done:
+					case <-time.After(2 * time.Second):
+						t.Error("the /session handler did not exit on context cancel")
+					}
+				},
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	cancel()
+	<-done
+	t.Fatalf("/session?%s never emitted SessionId/SessionToken; body=%q", query, body.String())
+	return nil
+}
+
+// TestNewSessionEmitsDistinctResumeToken pins that every fresh session
+// gets its own resume token, and that the token is hex encoded.
+func TestNewSessionEmitsDistinctResumeToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	first := startSessionStream(t, router, "")
+	defer first.stop()
+	second := startSessionStream(t, router, "")
+	defer second.stop()
+
+	if first.token == second.token {
+		t.Errorf("two sessions share the resume token %q", first.token)
+	}
+	for _, token := range []string{first.token, second.token} {
+		if len(token) != 64 {
+			t.Errorf("the resume token is %d characters long; want 64 (%q)", len(token), token)
+		}
+		if _, err := hex.DecodeString(token); err != nil {
+			t.Errorf("the resume token %q is not hex: %v", token, err)
+		}
+	}
+
+	// The token belongs to the session it was minted for.
+	client.ClientsMu().RLock()
+	entry := client.Clients[first.id]
+	client.ClientsMu().RUnlock()
+	if entry == nil {
+		t.Fatalf("Clients[%q] missing after the first /session", first.id)
+	}
+	if entry.ResumeToken() != first.token {
+		t.Errorf("the session reports the token %q; want %q", entry.ResumeToken(), first.token)
+	}
+}
+
+// TestResumeWrongTokenDoesNotTakeOver pins the core of the resume token:
+// a resume request that presents the wrong token must not take the live
+// session over. The live session keeps its id, its token and its lease.
+func TestResumeWrongTokenDoesNotTakeOver(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	first := startSessionStream(t, router, "")
+	defer first.stop()
+
+	second := startSessionStream(t, router, "resume="+first.id+"&token=wrong")
+	defer second.stop()
+
+	if second.id == first.id {
+		t.Errorf("a wrong token took the session over: the new session id is %q", second.id)
+	}
+
+	// The live session is untouched: same entry, same token.
+	client.ClientsMu().RLock()
+	entry, ok := client.Clients[first.id]
+	client.ClientsMu().RUnlock()
+	if !ok {
+		t.Fatalf("Clients[%q] missing after the rejected resume", first.id)
+	}
+	if entry.ResumeToken() != first.token {
+		t.Errorf("the live session reports the token %q; want %q", entry.ResumeToken(), first.token)
+	}
+
+	// The first handler was not superseded: it is still running.
+	select {
+	case <-first.done:
+		t.Fatal("the first handler exited; the rejected resume took the lease over")
+	default:
+	}
+}
+
+// TestResumeMissingTokenStartsNewSession pins that a resume request
+// without a token starts a new session and leaves the live one alone.
+func TestResumeMissingTokenStartsNewSession(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubConfigGetter(t, &config.ALSConfig{})
+	resetSessions(t)
+
+	keepaliveIntervalForTest = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveIntervalForTest = 0 })
+
+	router := gin.New()
+	router.GET("/session", Handle)
+
+	first := startSessionStream(t, router, "")
+	defer first.stop()
+
+	second := startSessionStream(t, router, "resume="+first.id)
+	defer second.stop()
+
+	if second.id == first.id {
+		t.Errorf("a resume without a token took the session over: the new session id is %q", second.id)
+	}
+
+	client.ClientsMu().RLock()
+	entry, ok := client.Clients[first.id]
+	client.ClientsMu().RUnlock()
+	if !ok {
+		t.Fatalf("Clients[%q] missing after the rejected resume", first.id)
+	}
+	if entry.ResumeToken() != first.token {
+		t.Errorf("the live session reports the token %q; want %q", entry.ResumeToken(), first.token)
+	}
 }
